@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,6 +32,7 @@ import { ColorPalette } from '../config';
 import { useThemeColors } from '../theme/ThemeContext';
 import { hexAlpha, useDriverAccent } from '../theme/driverAccent';
 import { AppModal } from './AppModal';
+import { numberPadDismissProps } from './KeyboardDismissAccessory';
 
 function formatEuro(amount: number) {
   return new Intl.NumberFormat('nl-NL', {
@@ -343,6 +345,7 @@ export function DriverSettleRideModal({
                     editable={!busy && !qrVisible}
                     placeholder="0,00"
                     placeholderTextColor={colors.muted}
+                    {...numberPadDismissProps('decimal-pad')}
                   />
                 </View>
                 {qrVisible && qrUrl ? (
@@ -408,6 +411,8 @@ export function DriverSettleRideModal({
                   editable={!busy}
                   placeholder="klant@email.nl"
                   placeholderTextColor={colors.muted}
+                  returnKeyType="done"
+                  onSubmitEditing={() => Keyboard.dismiss()}
                 />
                 <Text style={styles.label}>{t("Factuurnummer")}</Text>
                 <TextInput
@@ -418,6 +423,8 @@ export function DriverSettleRideModal({
                   autoCapitalize="none"
                   placeholder={t("Optioneel")}
                   placeholderTextColor={colors.muted}
+                  returnKeyType="done"
+                  onSubmitEditing={() => Keyboard.dismiss()}
                 />
                 {invoiceMessage ? <Text style={styles.success}>{invoiceMessage}</Text> : null}
                 <Pressable

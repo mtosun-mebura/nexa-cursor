@@ -88,18 +88,25 @@ class NexaTaxiBookingPricingService
             'baggage_items' => [
                 ['key' => 'large', 'title' => 'Grote ruimbagage', 'subtitle' => '85cm x 55cm x 35cm', 'icon' => 'ki-filled ki-briefcase', 'price' => 0, 'max_qty' => 6, 'baggage_units' => 2],
                 ['key' => 'small', 'title' => 'Kleine ruimbagage', 'subtitle' => '55cm x 45cm x 25cm', 'icon' => 'ki-filled ki-bag', 'price' => 0, 'max_qty' => 6, 'baggage_units' => 1],
-                ['key' => 'hand', 'title' => 'Handbagage', 'subtitle' => 'Handtas, rugzak, etc.', 'icon' => 'ki-filled ki-handcart', 'price' => 0, 'max_qty' => 6, 'baggage_units' => 1],
+                ['key' => 'hand', 'title' => 'Handbagage', 'subtitle' => 'Handtas, rugzak, etc.', 'icon' => 'ki-filled ki-handcart', 'price' => 0, 'max_qty' => 6, 'baggage_units' => 0],
             ],
             'special_items' => [
                 ['key' => 'wheelchair', 'title' => 'Opvouwbare rolstoel', 'icon' => 'ki-filled ki-wheelchair', 'price' => 0, 'max_qty' => 4, 'baggage_units' => 2],
-                ['key' => 'pets', 'title' => 'Huisdieren', 'icon' => 'ki-filled ki-heart', 'price' => 0, 'max_qty' => 4, 'baggage_units' => 1],
-                ['key' => 'winter', 'title' => 'Wintersport', 'icon' => 'ki-filled ki-snowflake', 'price' => 2.5, 'max_qty' => 4, 'baggage_units' => 2],
-                ['key' => 'golf', 'title' => 'Golftas', 'icon' => 'ki-filled ki-golf', 'price' => 2.5, 'max_qty' => 4, 'baggage_units' => 2],
+                ['key' => 'winter', 'title' => 'Wintersport', 'icon' => 'ki-filled ki-snowflake', 'price' => 0, 'max_qty' => 4, 'baggage_units' => 4],
+                ['key' => 'golf', 'title' => 'Golftas', 'icon' => 'ki-filled ki-golf', 'price' => 0, 'max_qty' => 4, 'baggage_units' => 2],
+                ['key' => 'stroller', 'title' => 'Kinderwagen', 'icon' => 'ki-filled ki-user', 'price' => 0, 'max_qty' => 4, 'baggage_units' => 2],
+                ['key' => 'pets', 'title' => 'Huisdieren', 'icon' => 'ki-filled ki-heart', 'price' => 0, 'max_qty' => 4, 'baggage_units' => 0],
             ],
             'offers' => [],
             'maps' => [
                 'country' => 'nl',
                 'language' => 'nl',
+            ],
+            'app_links' => [
+                'enabled' => true,
+                'heading' => 'Download de Nexa Taxi-app',
+                'app_store_url' => (string) config('nexa.app_store_url', ''),
+                'play_store_url' => (string) config('nexa.play_store_url', ''),
             ],
         ];
     }
@@ -254,7 +261,40 @@ class NexaTaxiBookingPricingService
             $section['maps']['language'] = $defaults['maps']['language'];
         }
 
+        $appLinks = is_array($raw['app_links'] ?? null) ? $raw['app_links'] : [];
+        $defaultApp = is_array($defaults['app_links'] ?? null) ? $defaults['app_links'] : [];
+        $appStoreUrl = trim((string) ($appLinks['app_store_url'] ?? ''));
+        $playStoreUrl = trim((string) ($appLinks['play_store_url'] ?? ''));
+        if ($appStoreUrl === '') {
+            $appStoreUrl = trim((string) ($defaultApp['app_store_url'] ?? ''));
+        }
+        if ($playStoreUrl === '') {
+            $playStoreUrl = trim((string) ($defaultApp['play_store_url'] ?? ''));
+        }
+        $section['app_links'] = [
+            'enabled' => array_key_exists('enabled', $appLinks)
+                ? ! empty($appLinks['enabled'])
+                : ! empty($defaultApp['enabled']),
+            'heading' => trim((string) ($appLinks['heading'] ?? $defaultApp['heading'] ?? 'Download de Nexa Taxi-app'))
+                ?: (string) ($defaultApp['heading'] ?? 'Download de Nexa Taxi-app'),
+            'app_store_url' => $this->sanitizeHttpUrl($appStoreUrl),
+            'play_store_url' => $this->sanitizeHttpUrl($playStoreUrl),
+        ];
+
         return $section;
+    }
+
+    private function sanitizeHttpUrl(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return '';
+        }
+        if (! preg_match('#^https?://#i', $url)) {
+            return '';
+        }
+
+        return $url;
     }
 
     /**
@@ -425,6 +465,45 @@ class NexaTaxiBookingPricingService
     }
 
     /**
+     * Tarief voor één personenbereik, inclusief extra's uit de boekingsmodule.
+     *
+     * @param  array<string, mixed>  $sectionConfig
+     * @param  array<string, mixed>  $input
+     */
+    public function baseFareForPersonRange(
+        array $sectionConfig,
+        array $input,
+        string $personRange,
+        ?int $tenantCompanyId = null
+    ): float {
+        $distanceMeters = max(0, (int) ($input['distance_meters'] ?? 0));
+        $durationSeconds = max(0, (int) ($input['duration_seconds'] ?? 0));
+        $returnTrip = ! empty($input['return_trip']);
+        $pickupAt = isset($input['pickup_at']) && trim((string) $input['pickup_at']) !== ''
+            ? (string) $input['pickup_at']
+            : null;
+        $waitingMinutes = max(0, (float) ($input['waiting_minutes'] ?? 0));
+        $defaultRates = $this->getDefaultRates($personRange, $tenantCompanyId);
+        $rate = $this->resolveRateForVehicle(null, $defaultRates);
+        $useEveningNightTariff = ! empty($sectionConfig['logic']['use_evening_night_tariff'] ?? true);
+        $fare = $this->calculateFareFromRate(
+            $distanceMeters,
+            $durationSeconds,
+            $rate,
+            $returnTrip,
+            (float) ($sectionConfig['logic']['return_price_multiplier'] ?? 2.0),
+            $pickupAt,
+            $waitingMinutes,
+            $useEveningNightTariff,
+            DefaultRate::eveningNightSettings($defaultRates)
+        );
+        $extra = $this->calculateExtraCosts($sectionConfig, $input);
+        $multiplier = max(0.1, (float) ($sectionConfig['logic']['person_range_base_price_multiplier'] ?? 1.0));
+
+        return round(($fare * $multiplier) + $extra, 2);
+    }
+
+    /**
      * @param  list<array<string, mixed>>  $offers
      * @return list<array<string, mixed>>
      */
@@ -509,9 +588,11 @@ class NexaTaxiBookingPricingService
         $maxUnits = max(0, (int) ($logic['baggage_car_max_units'] ?? 0));
         $upgradeRange = $this->normalizePersonRange($logic['baggage_upgrade_person_range'] ?? null) ?? '5-8';
         $baggageUnits = $this->calculateTrunkBaggagePieces($sectionConfig, $input);
-        $upgradeEnabled = ! empty($logic['baggage_van_upgrade_enabled']) && $maxUnits > 0;
+        $upgradeEnabled = ! empty($logic['baggage_van_upgrade_enabled']);
+        $fitRules = app(\App\Modules\NexaTaxi\Services\TaxiBaggageFitRules::class);
+        $fitsInCar = $fitRules->fitsInCar($this->selectedBaggageQuantities($sectionConfig, $input));
 
-        $vanUpgrade = $upgradeEnabled && $baggageUnits > $maxUnits;
+        $vanUpgrade = $upgradeEnabled && ! $fitsInCar;
         $range = $passengerRange;
         if ($vanUpgrade) {
             $range = $this->higherPersonRange($passengerRange, $upgradeRange);
@@ -526,19 +607,20 @@ class NexaTaxiBookingPricingService
     }
 
     /**
-     * Aantal stuks in de kofferbak. Elke koffer telt als 1, los van passagiers.
-     * Handbagage en huisdieren blijven bij de reiziger en tellen niet mee.
+     * @return array<string, int>
      */
-    private function calculateTrunkBaggagePieces(array $sectionConfig, array $input): float
+    private function selectedBaggageQuantities(array $sectionConfig, array $input): array
     {
-        $total = 0.0;
         $selectedBaggage = is_array($input['baggage'] ?? null) ? $input['baggage'] : [];
         $selectedSpecial = is_array($input['special_baggage'] ?? null) ? $input['special_baggage'] : [];
+        $quantities = [];
+        $listed = [];
         foreach (array_merge($sectionConfig['baggage_items'] ?? [], $sectionConfig['special_items'] ?? []) as $item) {
             $key = (string) ($item['key'] ?? '');
-            if ($key === '' || $this->isCabinBaggageKey($key)) {
+            if ($key === '' || isset($listed[$key])) {
                 continue;
             }
+            $listed[$key] = true;
             $qty = 0;
             if (array_key_exists($key, $selectedBaggage)) {
                 $qty = (int) $selectedBaggage[$key];
@@ -547,7 +629,47 @@ class NexaTaxiBookingPricingService
             }
             $maxQty = max(0, (int) ($item['max_qty'] ?? 0));
             $qty = max(0, min($maxQty > 0 ? $maxQty : 20, $qty));
-            $total += $qty;
+            if ($qty > 0) {
+                $quantities[$key] = $qty;
+            }
+        }
+
+        // De algemene combinaties gelden ook voor soorten die niet op deze pagina staan.
+        foreach (app(\App\Modules\NexaTaxi\Services\TaxiBaggageFitRules::class)->types() as $type) {
+            $key = (string) ($type['key'] ?? '');
+            if ($key === '' || isset($listed[$key])) {
+                continue;
+            }
+            $qty = 0;
+            if (array_key_exists($key, $selectedBaggage)) {
+                $qty = (int) $selectedBaggage[$key];
+            } elseif (array_key_exists($key, $selectedSpecial)) {
+                $qty = (int) $selectedSpecial[$key];
+            }
+            $qty = max(0, min(20, $qty));
+            if ($qty > 0) {
+                $quantities[$key] = $qty;
+            }
+        }
+
+        return $quantities;
+    }
+
+    /**
+     * Kofferbak van een normale taxi = 4 eenheden (2 grote koffers).
+     * De omzetting naar een busje volgt de algemene combinatieblokken.
+     */
+    private function calculateTrunkBaggagePieces(array $sectionConfig, array $input): float
+    {
+        $total = 0.0;
+        $quantities = $this->selectedBaggageQuantities($sectionConfig, $input);
+        foreach (array_merge($sectionConfig['baggage_items'] ?? [], $sectionConfig['special_items'] ?? []) as $item) {
+            $key = (string) ($item['key'] ?? '');
+            if ($key === '' || $this->isCabinBaggageKey($key) || ! isset($quantities[$key])) {
+                continue;
+            }
+            $units = max(0, (float) ($item['baggage_units'] ?? 1));
+            $total += $quantities[$key] * $units;
         }
 
         return $total;

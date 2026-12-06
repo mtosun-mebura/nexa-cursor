@@ -4,6 +4,7 @@ import {
   Alert,
   Animated,
   AppState,
+  Keyboard,
   Linking,
   Pressable,
   RefreshControl,
@@ -3358,6 +3359,8 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
             autoCapitalize="none"
             placeholder="2026-10-07"
             placeholderTextColor={colors.muted}
+            returnKeyType="done"
+            onSubmitEditing={() => Keyboard.dismiss()}
           />
           <Text style={styles.fieldLabel}>{t("Tot (jjjj-mm-dd)")}</Text>
           <TextInput
@@ -3367,6 +3370,8 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
             autoCapitalize="none"
             placeholder="2026-10-07"
             placeholderTextColor={colors.muted}
+            returnKeyType="done"
+            onSubmitEditing={() => Keyboard.dismiss()}
           />
           <Text style={styles.fieldLabel}>{t("Reden (optioneel)")}</Text>
           <TextInput
@@ -3375,6 +3380,8 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
             onChangeText={setAbsenceReason}
             placeholder={t("Bijv. ziek")}
             placeholderTextColor={colors.muted}
+            returnKeyType="done"
+            onSubmitEditing={() => Keyboard.dismiss()}
           />
           <ErrorText>{error}</ErrorText>
           <Pressable

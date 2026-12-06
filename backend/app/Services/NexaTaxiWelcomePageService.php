@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Website van tenant "Nexa Taxi" (nexataxi.nl): B2C taxi boeken via marktplaats.
+ * Pagina’s: Boeken (home), Mijn boekingen, Contact.
  */
 class NexaTaxiWelcomePageService
 {
@@ -22,7 +23,10 @@ class NexaTaxiWelcomePageService
 
     public const HOME_SLUG = 'home';
 
+    /** Legacy alias; content wijst naar home-boeking. */
     public const BOEK_SLUG = 'boek';
+
+    public const BOOKINGS_SLUG = 'mijn-boekingen';
 
     public const HOW_SLUG = 'hoe-het-werkt';
 
@@ -34,15 +38,26 @@ class NexaTaxiWelcomePageService
 
     public const HOME_BOOKING_SECTION_KEY = 'component:taxi.algemene_boekingsmodule';
 
+    public const HOME_APP_TIP_SECTION_KEY = 'component:taxi.app_booking_tip';
+
     /** @return list<string> */
     public static function marketingSlugs(): array
+    {
+        return [
+            self::HOME_SLUG,
+            self::BOOKINGS_SLUG,
+            self::CONTACT_SLUG,
+        ];
+    }
+
+    /** @return list<string> */
+    public static function legacyMarketingSlugs(): array
     {
         return [
             self::BOEK_SLUG,
             self::HOW_SLUG,
             self::APP_SLUG,
             self::JOIN_SLUG,
-            self::CONTACT_SLUG,
         ];
     }
 
@@ -132,21 +147,36 @@ class NexaTaxiWelcomePageService
         $company ??= $this->requireCompany();
         $this->ensurePublicDomains($company);
 
-        $home = $this->firstOrCreateTenantPage($company->id, self::HOME_SLUG, $this->homePageAttributes());
-        $home = $this->ensureBookingVisibleOnHome($home);
-
-        $boek = $this->ensureBookingModuleOnBoekPage(
-            $this->firstOrCreateTenantPage($company->id, self::BOEK_SLUG, $this->boekPageAttributes())
+        $home = $this->ensureBookingVisibleOnHome(
+            $this->firstOrCreateTenantPage($company->id, self::HOME_SLUG, $this->homePageAttributes())
+        );
+        $bookings = $this->firstOrCreateTenantPage(
+            $company->id,
+            self::BOOKINGS_SLUG,
+            $this->bookingsPageAttributes()
+        );
+        $contact = $this->firstOrCreateTenantPage(
+            $company->id,
+            self::CONTACT_SLUG,
+            $this->contactPageAttributes()
         );
 
-        return collect([
-            $home,
-            $boek,
-            $this->firstOrCreateTenantPage($company->id, self::HOW_SLUG, $this->howPageAttributes()),
-            $this->firstOrCreateTenantPage($company->id, self::APP_SLUG, $this->appPageAttributes()),
-            $this->firstOrCreateTenantPage($company->id, self::JOIN_SLUG, $this->joinPageAttributes()),
-            $this->firstOrCreateTenantPage($company->id, self::CONTACT_SLUG, $this->contactPageAttributes()),
-        ])->filter()->values();
+        // Legacy pagina's blijven bestaan (SEO/redirects) maar verdwijnen uit het menu.
+        foreach (self::legacyMarketingSlugs() as $legacySlug) {
+            $legacy = $this->findTenantPage($company->id, $legacySlug);
+            if ($legacy === null) {
+                continue;
+            }
+            if ($legacySlug === self::BOEK_SLUG) {
+                $this->ensureBookingModuleOnBoekPage($legacy);
+            }
+            if ($legacy->show_in_menu) {
+                $legacy->show_in_menu = false;
+                $legacy->save();
+            }
+        }
+
+        return collect([$home, $bookings, $contact])->filter()->values();
     }
 
     public function ensureBookingModuleOnBoekPage(WebsitePage $page): WebsitePage
@@ -172,6 +202,9 @@ class NexaTaxiWelcomePageService
         foreach ($this->pageBlueprints($themeSlug) as $slug => $attrs) {
             $page = $this->findTenantPage($company->id, $slug);
             if ($page === null) {
+                $page = $this->firstOrCreateTenantPage($company->id, $slug, $attrs);
+            }
+            if ($page === null) {
                 continue;
             }
             $page->fill([
@@ -186,6 +219,16 @@ class NexaTaxiWelcomePageService
             ]);
             $page->save();
             $synced->push($page);
+        }
+
+        foreach (self::legacyMarketingSlugs() as $legacySlug) {
+            $legacy = $this->findTenantPage($company->id, $legacySlug);
+            if ($legacy === null) {
+                continue;
+            }
+            $legacy->show_in_menu = false;
+            $legacy->is_active = false;
+            $legacy->save();
         }
 
         return $synced;
@@ -238,6 +281,14 @@ class NexaTaxiWelcomePageService
             }
             if ($logicChanged) {
                 $existing['logic'] = $logic;
+            }
+            $appLinks = is_array($existing['app_links'] ?? null) ? $existing['app_links'] : [];
+            if ($appLinks === [] || ! array_key_exists('enabled', $appLinks)) {
+                $defaults = $this->bookingSectionConfig()['app_links'];
+                $existing['app_links'] = array_merge($defaults, $appLinks);
+                $logicChanged = true;
+            }
+            if ($logicChanged) {
                 $sections[$key] = $existing;
                 $changed = true;
             }
@@ -317,10 +368,7 @@ class NexaTaxiWelcomePageService
     {
         return [
             self::HOME_SLUG => $this->homePageAttributes($themeSlug),
-            self::BOEK_SLUG => $this->boekPageAttributes($themeSlug),
-            self::HOW_SLUG => $this->howPageAttributes($themeSlug),
-            self::APP_SLUG => $this->appPageAttributes($themeSlug),
-            self::JOIN_SLUG => $this->joinPageAttributes($themeSlug),
+            self::BOOKINGS_SLUG => $this->bookingsPageAttributes($themeSlug),
             self::CONTACT_SLUG => $this->contactPageAttributes($themeSlug),
         ];
     }
@@ -334,15 +382,37 @@ class NexaTaxiWelcomePageService
         $themeSlug = $themeSlug ?? ($theme?->slug ?? 'modern');
 
         return [
-            'title' => 'Nexa Taxi — Taxi boeken online',
-            'menu_title' => 'Home',
+            'title' => 'Taxi boeken online | Nexa Taxi — direct een taxi bestellen',
+            'menu_title' => 'Boeken',
             'page_type' => 'home',
-            'meta_description' => 'Boek online een taxi via Nexa Taxi. Wij sturen je rit naar de dichtstbijzijnde aangesloten taxicentrale in Nederland.',
+            'meta_description' => 'Taxi boeken online bij Nexa Taxi. Direct een taxi bestellen in Nederland: vul ophaaladres en bestemming in, zie de prijs en boek binnen een minuut. 24/7 beschikbaar.',
             'content' => null,
             'home_sections' => $this->defaultHomeSections($themeSlug),
             'is_active' => true,
             'show_in_menu' => true,
             'sort_order' => 0,
+            'frontend_theme_id' => $theme?->id,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function bookingsPageAttributes(?string $themeSlug = null): array
+    {
+        $theme = $this->websiteBuilder->getActiveTheme();
+        $themeSlug = $themeSlug ?? ($theme?->slug ?? 'modern');
+
+        return [
+            'title' => 'Mijn boekingen | Nexa Taxi — je taxi-ritten bekijken',
+            'menu_title' => 'Mijn boekingen',
+            'page_type' => 'custom',
+            'meta_description' => 'Bekijk je taxi-boekingen bij Nexa Taxi: status, chauffeur en ritdetails. Log in op Mijn boekingen om openstaande en eerdere ritten te zien.',
+            'content' => null,
+            'home_sections' => $this->defaultBookingsSections($themeSlug),
+            'is_active' => true,
+            'show_in_menu' => true,
+            'sort_order' => 1,
             'frontend_theme_id' => $theme?->id,
         ];
     }
@@ -359,7 +429,7 @@ class NexaTaxiWelcomePageService
             'title' => 'Taxi boeken online | Nexa Taxi',
             'menu_title' => 'Boeken',
             'page_type' => 'custom',
-            'meta_description' => 'Boek direct een taxi op nexataxi.nl. Live beschikbaarheid, vaste offerte en rit naar de dichtstbijzijnde aangesloten centrale.',
+            'meta_description' => 'Boek direct een taxi online of in de Nexa Taxi-app. Op de website updates via WhatsApp en e-mail; in de app live status van chauffeur en rit.',
             'content' => null,
             'home_sections' => $this->defaultBoekSections($themeSlug),
             'is_active' => true,
@@ -444,15 +514,15 @@ class NexaTaxiWelcomePageService
         $themeSlug = $themeSlug ?? ($theme?->slug ?? 'modern');
 
         return [
-            'title' => 'Contact | Nexa Taxi',
+            'title' => 'Contact | Nexa Taxi — hulp bij taxi boeken',
             'menu_title' => 'Contact',
             'page_type' => 'contact',
-            'meta_description' => 'Neem contact op met Nexa Taxi over een boeking, support of aansluiting als taxicentrale.',
+            'meta_description' => 'Neem contact op met Nexa Taxi over taxi boeken, Mijn boekingen of de app. Vul het contactformulier in — we helpen je snel verder.',
             'content' => null,
             'home_sections' => $this->defaultContactSections($themeSlug),
             'is_active' => true,
             'show_in_menu' => true,
-            'sort_order' => 5,
+            'sort_order' => 2,
             'frontend_theme_id' => $theme?->id,
         ];
     }
@@ -463,10 +533,17 @@ class NexaTaxiWelcomePageService
     private function bookingSectionConfig(): array
     {
         $bookingDefaults = app(NexaTaxiBookingPricingService::class)->getDefaultSectionConfig();
-        $bookingDefaults['title'] = 'Boek je taxi';
-        $bookingDefaults['subtitle'] = 'We sturen je rit naar de dichtstbijzijnde aangesloten taxicentrales. Wie accepteert, rijdt jou.';
+        $bookingDefaults['title'] = 'Taxi boeken';
+        $bookingDefaults['subtitle'] = 'Ophaaladres, bestemming en tijd — daarna zie je de prijs. Voor live status (chauffeur, voertuig, ritverloop) boeken we het liefst via de app; vanaf de website krijg je updates per WhatsApp en e-mail.';
         $bookingDefaults['logic']['offer_display_mode'] = 'person_range';
         $bookingDefaults['logic']['marketplace_radius_km'] = NearestTaxiTenantResolver::MARKETPLACE_RADIUS_KM;
+        $bookingDefaults['style']['container_max_width'] = '90%';
+        $bookingDefaults['app_links'] = [
+            'enabled' => true,
+            'heading' => 'Boek in de app voor live status — download Nexa Taxi',
+            'app_store_url' => (string) config('nexa.app_store_url', ''),
+            'play_store_url' => (string) config('nexa.play_store_url', ''),
+        ];
 
         return $bookingDefaults;
     }
@@ -478,107 +555,114 @@ class NexaTaxiWelcomePageService
     {
         $sections = WebsitePage::defaultHomeSectionsForTheme($themeSlug);
         $bookingKey = self::HOME_BOOKING_SECTION_KEY;
+        $appTipKey = self::HOME_APP_TIP_SECTION_KEY;
         $faqKey = 'component:landwind.faq';
 
-        $sections['hero']['title'] = 'Boek een taxi bij een centrale in de buurt';
-        $sections['hero']['title_highlight'] = 'centrale in de buurt';
-        $sections['hero']['subtitle'] = 'Op nexataxi.nl en in de NEXA Taxi-app. U vult ophaaladres en bestemming in. De rit gaat naar aangesloten taxibedrijven. Wie accepteert, haalt u op.';
-        $sections['hero']['cta_primary_text'] = 'Boek een taxi';
-        $sections['hero']['cta_primary_url'] = '/boek';
-        $sections['hero']['cta_secondary_text'] = 'Taxibedrijf aansluiten';
-        $sections['hero']['cta_secondary_url'] = '/aansluiten';
+        $sections['hero']['title'] = 'Taxi boeken online — direct een taxi bestellen';
+        $sections['hero']['title_highlight'] = 'Taxi boeken online';
+        $sections['hero']['subtitle'] = 'Boek direct een taxi. Vul ophaaladres en bestemming in, zie de prijs en bestel binnen een minuut. Aangesloten centrales in de buurt nemen de rit over.';
+        $sections['hero']['cta_primary_text'] = '';
+        $sections['hero']['cta_primary_url'] = '';
+        $sections['hero']['cta_secondary_text'] = '';
+        $sections['hero']['cta_secondary_url'] = '';
         $this->applyStreetHero($sections['hero']);
+
+        $sections[$appTipKey] = [
+            'title' => 'Live status in de Nexa Taxi-app',
+            'body' => "Wil je live zien of er een taxi is gekoppeld, wie je chauffeur is en de status van je rit? Download de Nexa Taxi-app op je mobiel via de App Store of Google Play Store en boek daar, dan volg je alles real-time.\nBoek je liever hier op de website, dan sturen we updates per WhatsApp en e-mail.",
+            'app_store_url' => (string) config('nexa.app_store_url', ''),
+            'play_store_url' => (string) config('nexa.play_store_url', ''),
+        ];
 
         $sections[$bookingKey] = $this->bookingSectionConfig();
 
-        $sections['features']['section_title'] = 'Wat de app doet';
-        $sections['features']['items'] = [
-            $this->feature('Taxi boeken', 'De klant tikt Taxi boeken. Ophaaladres, bestemming en ophaalmoment. De kaart toont hoeveel taxi’s online zijn. Daarna passagiers, bagage en contact. Een account is niet nodig.', 'map-pin'),
-            $this->feature('Ophaalcode', 'Bij een marktplaatsrit ziet de klant vier cijfers: Ophaalcode voor de chauffeur. De chauffeur ziet die code niet. Alleen de juiste code start de rit.', 'shield-check'),
-            $this->feature('Status van de taxi', 'Na acceptatie: naam van de chauffeur, kenteken, autonaam, de centrale en de verwachte aankomst als de locatie bekend is. Een tijdlijn toont de statusupdates.', 'bell'),
-            $this->feature('Contractvervoer', 'De contractant heeft Ritten, Planning, Navigatie, Afmeldingen en Profiel. Alleen die rol markeert Opgehaald, tikt Starten en later Afronden.', 'building-office'),
-            $this->feature('Contractouder', 'De ouder gebruikt dezelfde tabbladen en volgt het kind op de kaart. Starten en Afronden ontbreken. Afmeldingen gelden voor één of meer dagen.', 'user-circle'),
-            $this->feature('Chauffeur', 'Aanvragen met Accepteren of Weigeren. Online kan pas na een gekozen voertuig. Ophalen en Afzetten openen de route in Google Maps.', 'truck'),
-        ];
-
-        $sections['text_block'] = $this->shotBlock(
-            '<h2>Klanten boeken zelf een taxi</h2>'
-            .'<p>Op Boeken vult de klant het ophaaladres in, of tikt de locatieknop, daarna de bestemming en het ophaalmoment. Onder de velden ligt de kaart. Daar staat hoeveel taxi’s in de buurt online zijn.</p>'
-            .'<p>Zodra beide adressen gekozen zijn, verschijnt Rit &amp; prijs met afstand, rijtijd en prijs. Taxi aanvragen stuurt de rit naar aangesloten bedrijven. Zijn er geen taxi’s beschikbaar, dan gaat de rit niet de deur uit.</p>'
-            .'<p>Op deze site staat dezelfde algemene boeking. <a href="/boek">Boek een taxi</a> zonder de app te installeren.</p>',
-            $this->appShot('klant-boeken.png'),
-            'left'
-        );
-        $sections['text_block_2'] = $this->shotBlock(
-            '<h2>Drie ingangen, één app</h2>'
-            .'<p>De app opent met Maak je keuze. Taxi boeken is voor de klant: adres, prijs, boeken en live volgen, in de app.</p>'
-            .'<p>Inloggen is voor chauffeur, NEXA-marktplaats, netwerk en contract. De app opent het scherm dat bij de rollen hoort. Heeft iemand meer dan één rol, dan verschijnt Kies je scherm.</p>'
-            .'<p>Taxibedrijf staat apart: Aanmelden op de NEXA Taxi marktplaats. Dat registreert het bedrijf op het NEXA-netwerk. Het is geen aanmelding bij marktplaats.nl.</p>',
-            $this->appShot('welcome.png'),
-            'right'
-        );
-        $sections['text_block_3'] = $this->shotBlock(
-            '<h2>Inloggen voor chauffeur en contract</h2>'
-            .'<p>E-mailadres, en de eerste keer Code sturen. Na de code uit de mail kiest u een wachtwoord. Daarna is inloggen e-mail plus wachtwoord.</p>'
-            .'<p>De chauffeur krijgt de tabbladen Ritten, Aanvragen, Planning, Inkomsten (als dat recht aanstaat) en Profiel. Op Aanvragen zet hij zich Online. Zonder gekozen auto lukt dat niet.</p>'
-            .'<p>Contractant en contractouder komen na dezelfde login in het contractscherm. Het verschil tussen die twee rollen staat hieronder.</p>',
-            $this->appShot('login.png'),
-            'left'
-        );
-        $sections['text_block_4'] = [
-            'content' => '<h2>Contractouder: meekijken, niet de rit afmaken</h2>'
-                .'<p>Een contractouder is de ouder of begeleider bij contractvervoer, bijvoorbeeld een schoolrit of een zorgrit. Die logt in met het contractaccount. In Profiel staat de rol Contractouder.</p>'
-                .'<p>De tabbladen zijn dezelfde als bij de contractant: Ritten, Planning, Navigatie, Afmeldingen en Profiel. Starten, Afronden en de banner Bestemming bereikt ontbreken. De ouder volgt en meldt af. De contractant rondt de rit af.</p>'
-                .'<p>Navigatie toont de kaart met de route van elk kind in een eigen kleur, en de taxi als die live is. Tik op een naam om de kleur van dat kind te wijzigen. Zonder open rit staat er: Geen open rit om te volgen. De knop Start navigatie, die de route langs de haltes opent, is er voor de ouder niet.</p>'
-                .'<p>Onder Afmeldingen meldt de ouder een passagier af voor één of meer dagen, met een reden. Intrekken kan zolang de dag nog openstaat. Planning schakelt tussen Dag en Week; in de weekweergave kiest u een dag, de lijst eronder blijft die dag.</p>',
-            'alignment' => 'left',
-            'side_component_key' => '',
-            'side_template_id' => null,
-            'image_url' => $this->campaignImage('scherm-contractouder-navigatie.png'),
-            'width_percent' => 100,
-        ];
-
         $sections[$faqKey] = [
-            'eyebrow' => 'Veelgestelde vragen',
-            'title' => 'Taxi boeken via Nexa Taxi',
-            'subtitle' => 'Voor reizigers en voor de ouder die een contractrit volgt.',
+            'eyebrow' => 'Taxi boeken',
+            'title' => 'Veelgestelde vragen over taxi bestellen',
+            'subtitle' => 'Snel antwoord als u een taxi wilt boeken of een bestaande rit wilt volgen.',
             'items' => [
                 [
-                    'question' => 'Wie rijdt mijn rit?',
-                    'answer' => 'Een aangesloten taxicentrale bij u in de buurt. De aanvraag gaat naar kandidaten. Wie accepteert, rijdt de rit.',
+                    'question' => 'Hoe boek ik een taxi online?',
+                    'answer' => 'Vul op deze pagina ophaaladres, bestemming en ophaalmoment in. U ziet afstand, rijtijd en prijs. Bevestig de boeking — de rit gaat naar aangesloten taxicentrales in de buurt. Voor live status in je telefoon raden we de Nexa Taxi-app aan.',
                 ],
                 [
-                    'question' => 'Wat is de ophaalcode?',
-                    'answer' => 'Vier cijfers op het scherm van de klant, alleen bij een marktplaatsrit. De chauffeur ziet ze niet. Die tikt Klant opgehaald — voer code in en daarna Start rit. Een foute code laat de rit op geaccepteerd staan.',
+                    'question' => 'Waarom de Nexa Taxi-app gebruiken?',
+                    'answer' => 'In de app zie je direct of er een taxi is gekoppeld, wie je chauffeur is, kenteken, ophaaltijd en de status van je rit. Op de website boeken kan ook; dan krijg je updates via WhatsApp en e-mail.',
                 ],
                 [
-                    'question' => 'Wat doet een contractouder?',
-                    'answer' => 'Die volgt de rit van het kind of de passagier: Ritten, Planning en Navigatie, plus afmelden. De contractouder start de rit niet en rondt hem niet af.',
+                    'question' => 'Moet ik een account hebben om een taxi te bestellen?',
+                    'answer' => 'Nee. U kunt als gast boeken met naam, telefoon en e-mail. Via Mijn boekingen logt u later in om openstaande en eerdere ritten te zien.',
                 ],
                 [
-                    'question' => 'Wat als niemand accepteert?',
-                    'answer' => 'De app blijft zoeken en zegt dat de rit is aangeboden aan taxibedrijven in de buurt. De klant kan wachten of annuleren. Blijft een rit te lang open, dan vraagt de app om te blijven wachten of te annuleren.',
+                    'question' => 'Wie rijdt mijn taxi?',
+                    'answer' => 'Een aangesloten taxicentrale bij u in de buurt. Wie als eerste accepteert, rijdt de rit. In de app ziet u chauffeur en kenteken live; bij een websiteboeking sturen we die gegevens per WhatsApp en e-mail.',
+                ],
+                [
+                    'question' => 'Kan ik mijn boeking later terugzien?',
+                    'answer' => 'Ja. Open de Nexa Taxi-app voor live status, of ga naar Mijn boekingen op de website. Bij een websiteboeking blijven WhatsApp- en e-mailupdates ook actief.',
                 ],
             ],
         ];
 
-        $sections['cta']['title'] = 'Taxicentrale, de rit ligt bij u';
-        $sections['cta']['subtitle'] = 'Reizigers boeken hier en in de app. U accepteert in uw regio, met uw vloot en uw chauffeur.';
-        $sections['cta']['cta_primary_text'] = 'Boek een taxi';
-        $sections['cta']['cta_primary_url'] = '/boek';
-        $sections['cta']['cta_secondary_text'] = 'Bedrijf aansluiten';
-        $sections['cta']['cta_secondary_url'] = '/aansluiten';
-        $sections['cta']['background_image_url'] = $this->campaignImage('hero-straat.jpg');
-
         $sections['footer'] = $this->taxiFooter($sections['footer'] ?? []);
         $sections['copyright'] = '© {year} Nexa Taxi. Alle rechten voorbehouden.';
-        $sections['section_order'] = ['hero', $bookingKey, 'features', 'text_block', 'text_block_2', 'text_block_3', 'text_block_4', $faqKey, 'cta'];
+        $sections['section_order'] = ['hero', $appTipKey, $bookingKey, $faqKey];
+        $sections['visibility'][$appTipKey] = true;
         $sections['visibility'][$bookingKey] = true;
-        $sections['visibility']['features'] = true;
         $sections['visibility'][$faqKey] = true;
-        $sections['visibility']['cta'] = true;
+        $sections['visibility']['features'] = false;
+        $sections['visibility']['cta'] = false;
         $sections['visibility']['why_nexa'] = false;
+        $sections['visibility']['stats'] = false;
+        $sections['visibility']['text_block'] = false;
         $sections['visibility']['footer_map'] = false;
+
+        return $sections;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function defaultBookingsSections(string $themeSlug): array
+    {
+        $sections = WebsitePage::defaultPageSectionsForNonHome($themeSlug);
+        $loginUrl = self::bookingsLoginUrl();
+
+        $sections['hero']['title'] = 'Mijn boekingen — je taxi-ritten bekijken';
+        $sections['hero']['title_highlight'] = 'Mijn boekingen';
+        $sections['hero']['subtitle'] = 'Log in met e-mail en wachtwoord, of vraag een eenmalige code (token) aan. Daarna zie je je boekingen op basis van je e-mailadres.';
+        $sections['hero']['cta_primary_text'] = 'Inloggen';
+        $sections['hero']['cta_primary_url'] = $loginUrl;
+        $sections['hero']['cta_secondary_text'] = 'Nieuwe taxi boeken';
+        $sections['hero']['cta_secondary_url'] = '/#boek-rit';
+        $this->applyStreetHero($sections['hero']);
+
+        $sections['text_block'] = [
+            'content' => '<h2>Je taxi-ritten op één plek</h2>'
+                .'<p>Via <strong>Mijn boekingen</strong> log je in op <a href="'.e($loginUrl).'">/login</a> met je e-mailadres en wachtwoord, of met een eenmalige code die je per e-mail aanvraagt.</p>'
+                .'<p>Na het inloggen laden we je openstaande en eerdere ritten op basis van het e-mailadres van je boeking.</p>'
+                .'<p>Nog geen account? Boek eerst een taxi op de <a href="/#boek-rit">boekingspagina</a>. Met hetzelfde e-mailadres kun je daarna inloggen.</p>',
+            'alignment' => 'left',
+            'side_component_key' => '',
+            'side_template_id' => null,
+            'image_url' => $this->appShot('klant-boeken.png'),
+            'width_percent' => 100,
+        ];
+
+        $sections['cta']['title'] = 'Open je boekingen';
+        $sections['cta']['subtitle'] = 'Log in met wachtwoord of eenmalige code.';
+        $sections['cta']['cta_primary_text'] = 'Naar inloggen';
+        $sections['cta']['cta_primary_url'] = $loginUrl;
+        $sections['cta']['cta_secondary_text'] = 'Taxi boeken';
+        $sections['cta']['cta_secondary_url'] = '/';
+
+        $sections['footer'] = $this->taxiFooter($sections['footer'] ?? []);
+        $sections['footer']['inherit_from_home'] = true;
+        $sections['copyright'] = '© {year} Nexa Taxi. Alle rechten voorbehouden.';
+        $sections['section_order'] = ['hero', 'text_block', 'cta'];
+        $sections['visibility']['text_block'] = true;
+        $sections['visibility']['cta'] = true;
+        $sections['visibility']['features'] = false;
 
         return $sections;
     }
@@ -828,21 +912,29 @@ class NexaTaxiWelcomePageService
      */
     private function defaultContactSections(string $themeSlug): array
     {
+        $template = app(NexaContactAanvraagEmailTemplateService::class)->ensureExists();
         $sections = WebsitePage::defaultPageSectionsForNonHome($themeSlug);
 
-        $sections['hero']['title'] = 'Contact NEXA Taxi';
+        $sections['hero']['title'] = 'Contact — vraag over taxi boeken of support';
         $sections['hero']['title_highlight'] = 'Contact';
-        $sections['hero']['subtitle'] = 'Een boeking, de ophaalcode, een contractrit of aansluiten als centrale. Stuur het formulier hieronder.';
-        $sections['hero']['cta_primary_text'] = 'Boek een taxi';
-        $sections['hero']['cta_primary_url'] = '/boek';
-        $sections['hero']['cta_secondary_text'] = 'Aansluiten';
-        $sections['hero']['cta_secondary_url'] = '/aansluiten';
+        $sections['hero']['subtitle'] = 'Vragen over een taxi-boeking, Mijn boekingen of de app? Vul het formulier in. We reageren zo snel mogelijk.';
+        $sections['hero']['cta_primary_text'] = 'Naar het formulier';
+        $sections['hero']['cta_primary_url'] = '#info-request-section-email_template';
+        $sections['hero']['cta_secondary_text'] = 'Taxi boeken';
+        $sections['hero']['cta_secondary_url'] = '/#boek-rit';
         $this->applyStreetHero($sections['hero']);
+
+        $sections['email_template'] = [
+            'title' => 'Stuur een bericht',
+            'template_id' => $template->id,
+        ];
 
         $sections['footer'] = $this->taxiFooter($sections['footer'] ?? []);
         $sections['footer']['inherit_from_home'] = true;
         $sections['copyright'] = '© {year} Nexa Taxi. Alle rechten voorbehouden.';
-        $sections['section_order'] = ['hero', 'cta'];
+        $sections['section_order'] = ['hero', 'email_template'];
+        $sections['visibility']['hero'] = true;
+        $sections['visibility']['email_template'] = true;
         $sections['visibility']['cta'] = false;
         $sections['visibility']['features'] = false;
 
@@ -855,18 +947,15 @@ class NexaTaxiWelcomePageService
      */
     private function taxiFooter(array $footer): array
     {
-        $footer['tagline'] = 'NEXA Taxi: taxi boeken voor reizigers, ritten en contractvervoer voor aangesloten centrales.';
+        $footer['tagline'] = 'Nexa Taxi: taxi boeken online — direct een taxi bestellen bij aangesloten centrales.';
         $footer['quick_links_title'] = 'Menu';
         $footer['quick_links'] = [
-            ['label' => 'Home', 'url' => '/'],
-            ['label' => 'Boeken', 'url' => '/boek'],
-            ['label' => 'Hoe het werkt', 'url' => '/hoe-het-werkt'],
-            ['label' => 'App', 'url' => '/app'],
-            ['label' => 'Aansluiten', 'url' => '/aansluiten'],
+            ['label' => 'Taxi boeken', 'url' => '/'],
+            ['label' => 'Mijn boekingen', 'url' => self::bookingsLoginUrl()],
+            ['label' => 'Contact', 'url' => '/contact'],
         ];
         $footer['support_links_title'] = 'Info';
         $footer['support_links'] = [
-            ['label' => 'Contact', 'url' => '/contact'],
             ['label' => 'Privacy', 'url' => '/privacy'],
             ['label' => 'Voorwaarden', 'url' => '/voorwaarden'],
             ['label' => 'Disclaimer', 'url' => '/disclaimer'],
@@ -883,7 +972,10 @@ class NexaTaxiWelcomePageService
 
     private function campaignImage(string $filename): string
     {
-        return '/images/nexa-taxi/campaign/'.$filename;
+        $path = public_path('images/nexa-taxi/campaign/'.$filename);
+        $version = is_file($path) ? (string) filemtime($path) : (string) time();
+
+        return '/images/nexa-taxi/campaign/'.$filename.'?v='.$version;
     }
 
     private function appShot(string $filename): string
@@ -899,15 +991,23 @@ class NexaTaxiWelcomePageService
     /**
      * @param  array<string, mixed>  $hero
      */
+    /** Login → Mijn Taxi-portaal (ritten op e-mail na wachtwoord of eenmalige code). */
+    public static function bookingsLoginUrl(): string
+    {
+        return '/login?intended='.rawurlencode('/mijn-taxi');
+    }
+
     private function applyStreetHero(array &$hero): void
     {
-        $hero['background_image_url'] = $this->campaignImage('hero-straat.jpg');
+        // Lage banner-crops (~1920×520) zodat skyline + taxi zichtbaar blijven in de header.
+        $hero['background_image_url'] = $this->campaignImage('hero-banner-light.jpg');
+        $hero['background_image_url_dark'] = $this->campaignImage('hero-banner-dark.jpg');
         $hero['overlay'] = true;
-        $hero['overlay_opacity'] = 46;
+        $hero['overlay_opacity'] = 22;
         $hero['overlay_color_from'] = '#0b1220';
         $hero['overlay_color_to'] = '#0f2744';
         $hero['text_bg_color'] = '#0b1220';
-        $hero['text_bg_opacity'] = 58;
+        $hero['text_bg_opacity'] = 42;
         $hero['text_bg_width_percent'] = 78;
         $hero['subtitle_width_percent'] = 72;
     }

@@ -317,10 +317,12 @@ class DispatchSettingsController extends Controller
             (int) ($validated['marketplace_map_radius_km'] ?? 25),
             $companyId
         );
-        $this->dispatchSettings->setBookingDiscountPercent(
-            (int) ($validated['booking_discount_percent'] ?? 0),
-            $companyId
-        );
+        if ($request->exists('booking_discount_percent')) {
+            $this->dispatchSettings->setBookingDiscountPercent(
+                (int) ($validated['booking_discount_percent'] ?? 0),
+                $companyId
+            );
+        }
         $this->dispatchSettings->setRequireEnRouteBeforeStart(
             $request->boolean('require_en_route_before_start'),
             $companyId
@@ -434,10 +436,12 @@ class DispatchSettingsController extends Controller
                 (int) ($validated['marketplace_map_radius_km'] ?? 25),
                 $companyId
             );
-            $this->dispatchSettings->setBookingDiscountPercent(
-                (int) ($validated['booking_discount_percent'] ?? 0),
-                $companyId
-            );
+            if ($request->exists('booking_discount_percent')) {
+                $this->dispatchSettings->setBookingDiscountPercent(
+                    (int) ($validated['booking_discount_percent'] ?? 0),
+                    $companyId
+                );
+            }
             $this->dispatchSettings->setRequireEnRouteBeforeStart($request->boolean('require_en_route_before_start'), $companyId);
         }
         if (in_array('customer_login', $mutating, true)) {

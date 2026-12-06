@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\NexaTaxi\Controllers\Admin\AiChatbotSettingsController;
+use App\Modules\NexaTaxi\Controllers\Admin\BaggageFitRulesController;
 use App\Modules\NexaTaxi\Controllers\Admin\DispatchSettingsController;
 use App\Modules\NexaTaxi\Controllers\Admin\DriverScheduleController;
 use App\Modules\NexaTaxi\Controllers\Admin\GpsTrackingController;
@@ -77,6 +78,8 @@ Route::post('dispatch-instellingen/network/partnerships/{partnership}/decline', 
     ->name('dispatch_settings.network.partnership_decline');
 Route::post('dispatch-instellingen/network/partnerships/{partnership}/revoke', [DispatchSettingsController::class, 'revokeNetworkPartnership'])
     ->name('dispatch_settings.network.partnership_revoke');
+Route::get('bagage', [BaggageFitRulesController::class, 'edit'])->name('baggage.edit');
+Route::put('bagage', [BaggageFitRulesController::class, 'update'])->name('baggage.update');
 Route::get('tarieven', [TarievenController::class, 'edit'])->name('tarieven.edit');
 Route::put('tarieven', [TarievenController::class, 'update'])->name('tarieven.update');
 Route::post('ride_requests/{ride_request}/assign', [RideRequestController::class, 'assign'])->name('ride_requests.assign');

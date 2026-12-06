@@ -488,7 +488,11 @@ class NexaTaxiBookingController extends Controller
         }
         if (! empty($resolved['marketplace'])) {
             $payload['channel'] = RideRequest::SOURCE_NEXA_SUITE;
-            $payload['marketplace'] = $resolved['marketplace'];
+            $marketplace = $resolved['marketplace'];
+            if (! isset($marketplace['channel']) || trim((string) $marketplace['channel']) === '') {
+                $marketplace['channel'] = 'website';
+            }
+            $payload['marketplace'] = $marketplace;
         }
 
         $rideCompanyId = ($companyId !== null && $companyId > 0) ? $companyId : $notificationCompanyId;
@@ -835,7 +839,7 @@ class NexaTaxiBookingController extends Controller
         $acceptLanguage = $request->input('accept-language', 'nl');
 
         $placesKey = $this->placesSearchKey();
-        $cacheKey = 'address_search:v3:'.md5($q.'|'.$countrycodes.'|'.$limit.'|'.$addressdetails.'|'.($placesKey !== '' ? 'biz' : 'geo'));
+        $cacheKey = 'address_search:v4:'.md5($q.'|'.$countrycodes.'|'.$limit.'|'.$addressdetails.'|'.($placesKey !== '' ? 'biz' : 'geo'));
         $data = Cache::remember($cacheKey, now()->addMinutes(5), function () use ($q, $countrycodes, $limit, $format, $addressdetails, $dedupe, $acceptLanguage, $placesKey) {
             $query = [
                 'format' => $format,
@@ -867,9 +871,17 @@ class NexaTaxiBookingController extends Controller
 
         $ranked = $this->rankAddressSearchResults($q, $data);
         $formatted = [];
+        $enriched = 0;
         foreach ($ranked as $row) {
             if (! is_array($row)) {
                 continue;
+            }
+            if ($placesKey !== '' && $enriched < 4) {
+                $before = trim((string) ($row['name'] ?? ''));
+                $row = $this->enrichRowWithNearbyEstablishment($row, $placesKey);
+                if (trim((string) ($row['name'] ?? '')) !== $before) {
+                    $enriched++;
+                }
             }
             $formatted[] = $this->formatReverseGeocodePayload($row);
         }
@@ -882,14 +894,13 @@ class NexaTaxiBookingController extends Controller
         $lat = round($lat, 6);
         $lon = round($lon, 6);
 
-        $cacheKey = 'nominatim_reverse:v3:'.$lat.':'.$lon;
+        $cacheKey = 'nominatim_reverse:v4:'.$lat.':'.$lon;
         $data = Cache::remember($cacheKey, now()->addMinutes(30), function () use ($lat, $lon) {
             $url = 'https://nominatim.openstreetmap.org/reverse?'.http_build_query([
                 'format' => 'jsonv2',
                 'lat' => $lat,
                 'lon' => $lon,
                 'zoom' => 18,
-                'layer' => 'address',
                 'addressdetails' => 1,
                 'accept-language' => 'nl',
             ]);
@@ -908,7 +919,14 @@ class NexaTaxiBookingController extends Controller
             return response()->json(['display_name' => null], 404);
         }
 
-        return response()->json($this->formatReverseGeocodePayload($data));
+        $payload = $this->formatReverseGeocodePayload($data);
+        $placesKey = $this->placesSearchKey();
+        if ($placesKey !== '') {
+            $payload = $this->enrichRowWithNearbyEstablishment($payload, $placesKey);
+            $payload = $this->formatReverseGeocodePayload($payload);
+        }
+
+        return response()->json($payload);
     }
 
     /**
@@ -1009,10 +1027,11 @@ class NexaTaxiBookingController extends Controller
         $addressType = strtolower((string) ($row['addresstype'] ?? ''));
         $category = strtolower((string) ($row['category'] ?? $row['class'] ?? ''));
         $placeType = strtolower((string) ($row['type'] ?? ''));
-        $isStreetAddress = $number !== ''
-            || in_array($addressType, ['road', 'house', 'house_number'], true)
-            || in_array($category, ['highway', 'place'], true);
         $streetPart = trim(implode(' ', array_filter([$street, $number], fn ($v) => trim((string) $v) !== '')));
+        $poiLooksLikeStreet = $poiName === ''
+            || strcasecmp($poiName, $street) === 0
+            || strcasecmp($poiName, $streetPart) === 0
+            || ($streetPart !== '' && str_starts_with(mb_strtolower($poiName), mb_strtolower($streetPart)));
 
         if ($category === 'railway' || in_array($placeType, ['station', 'halt'], true)) {
             if ($poiName !== '') {
@@ -1020,7 +1039,8 @@ class NexaTaxiBookingController extends Controller
             } else {
                 $lead = $streetPart !== '' ? $streetPart : $displayName;
             }
-        } elseif ($poiName !== '' && ! $isStreetAddress && strcasecmp($poiName, $street) !== 0) {
+        } elseif ($poiName !== '' && ! $poiLooksLikeStreet) {
+            // Bedrijf/POI ook tonen bij huisnummer (bijv. Mebura B.V. op Deurningerstraat 155).
             $lead = $streetPart !== '' ? ($poiName.', '.$streetPart) : $poiName;
         } else {
             $lead = $streetPart;
@@ -1208,6 +1228,150 @@ class NexaTaxiBookingController extends Controller
             'house_number' => $house,
             'city' => $city,
         ], fn ($value) => $value !== '');
+    }
+
+    /**
+     * Als Google/Nominatim alleen het straatadres als naam geeft, zoek het bedrijf/POI op die plek.
+     *
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private function enrichRowWithNearbyEstablishment(array $row, string $apiKey): array
+    {
+        if ($apiKey === '') {
+            return $row;
+        }
+
+        $lat = isset($row['lat']) ? (float) $row['lat'] : null;
+        $lon = isset($row['lon']) ? (float) $row['lon'] : null;
+        if ($lat === null || $lon === null || ! is_finite($lat) || ! is_finite($lon)) {
+            return $row;
+        }
+
+        $address = is_array($row['address'] ?? null) ? $row['address'] : [];
+        $road = trim((string) ($address['road'] ?? ''));
+        $number = trim((string) ($address['house_number'] ?? ''));
+        $streetLine = trim($road.($number !== '' ? ' '.$number : ''));
+        $name = trim((string) ($row['name'] ?? ''));
+        $category = strtolower((string) ($row['category'] ?? $row['class'] ?? ''));
+        $placeType = strtolower((string) ($row['type'] ?? ''));
+
+        if ($category === 'railway' || in_array($placeType, ['station', 'halt'], true)) {
+            if ($name !== '' && ! preg_match('/^station\b/i', $name)) {
+                $row['name'] = 'Station '.$name;
+            }
+
+            return $row;
+        }
+
+        $nameLooksLikeStreet = $name === ''
+            || ($streetLine !== '' && strcasecmp($name, $streetLine) === 0)
+            || ($road !== '' && str_starts_with(mb_strtolower($name), mb_strtolower($road)));
+
+        if (! $nameLooksLikeStreet) {
+            return $row;
+        }
+
+        $nearby = $this->nearbyEstablishmentName($lat, $lon, $apiKey, $streetLine);
+        if ($nearby !== null && $nearby !== '') {
+            $row['name'] = $nearby;
+            if (($row['type'] ?? '') === '' || ($row['type'] ?? '') === 'house' || ($row['type'] ?? '') === 'business') {
+                $row['type'] = 'business';
+                $row['category'] = $row['category'] ?? 'amenity';
+                $row['class'] = $row['class'] ?? 'amenity';
+            }
+        }
+
+        return $row;
+    }
+
+    private function nearbyEstablishmentName(
+        float $lat,
+        float $lng,
+        string $apiKey,
+        string $streetLine = ''
+    ): ?string {
+        $cacheKey = 'places_nearby_est:v1:'.md5(round($lat, 5).'|'.round($lng, 5));
+        $cached = Cache::get($cacheKey);
+        if (is_string($cached)) {
+            return $cached !== '' ? $cached : null;
+        }
+
+        try {
+            $response = Http::timeout(5)->get('https://maps.googleapis.com/maps/api/place/nearbysearch/json', [
+                'location' => $lat.','.$lng,
+                'radius' => 45,
+                'language' => 'nl',
+                'key' => $apiKey,
+            ]);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        if (! $response->successful()) {
+            return null;
+        }
+
+        $results = $response->json('results');
+        if (! is_array($results)) {
+            Cache::put($cacheKey, '', now()->addMinutes(20));
+
+            return null;
+        }
+
+        $geoOnlyTypes = [
+            'street_address',
+            'route',
+            'political',
+            'locality',
+            'sublocality',
+            'postal_code',
+            'country',
+            'administrative_area_level_1',
+            'administrative_area_level_2',
+            'administrative_area_level_3',
+            'plus_code',
+            'neighborhood',
+            'parking',
+        ];
+
+        foreach ($results as $place) {
+            if (! is_array($place)) {
+                continue;
+            }
+            $types = array_map('strval', is_array($place['types'] ?? null) ? $place['types'] : []);
+            $isPoi = in_array('establishment', $types, true)
+                || in_array('point_of_interest', $types, true)
+                || in_array('premise', $types, true)
+                || in_array('subway_station', $types, true)
+                || in_array('train_station', $types, true)
+                || in_array('transit_station', $types, true);
+            if (! $isPoi) {
+                $onlyGeo = $types !== [] && count(array_diff($types, $geoOnlyTypes)) === 0;
+                if ($onlyGeo) {
+                    continue;
+                }
+            }
+
+            $candidate = trim((string) ($place['name'] ?? ''));
+            if ($candidate === '') {
+                continue;
+            }
+            if ($streetLine !== '' && strcasecmp($candidate, $streetLine) === 0) {
+                continue;
+            }
+            if ($streetLine !== '' && str_starts_with(mb_strtolower($candidate), mb_strtolower($streetLine))) {
+                continue;
+            }
+
+            Cache::put($cacheKey, $candidate, now()->addMinutes(30));
+
+            return $candidate;
+        }
+
+        Cache::put($cacheKey, '', now()->addMinutes(20));
+
+        return null;
     }
 
     /**

@@ -10,6 +10,7 @@ use App\Modules\NexaTaxi\Services\ContractRideStopService;
 use App\Models\GeneralSetting;
 use App\Modules\NexaTaxi\Services\RideChatService;
 use App\Modules\NexaTaxi\Services\TaxiDispatchSettingsService;
+use App\Modules\NexaTaxi\Services\TaxiRideAuction;
 use App\Modules\NexaTaxi\Services\TaxiRideInvoiceService;
 use App\Modules\NexaTaxi\Services\TaxiRidePaymentService;
 use App\Modules\NexaTaxi\Support\ContractTransportTimezone;
@@ -281,7 +282,7 @@ class TaxiDispatchOfferResource
             'dropoff_lat' => $returnLegCoords['dropoff_lat'],
             'dropoff_lng' => $returnLegCoords['dropoff_lng'],
             'pickup_at' => $schedule['departure_at'] ?? ContractTransportTimezone::toDriverIso8601($ride->effectivePickupAt()),
-            'quoted_price' => $ride->quoted_price !== null ? (float) $ride->quoted_price : null,
+            'quoted_price' => self::driverQuotedPrice($ride),
             'return_trip_leg_amounts' => $ride->returnTripLegAmountsPayload(),
             'passengers' => (int) $ride->passengers,
             'pickup_confirmation' => app(\App\Modules\NexaTaxi\Services\MarketplacePickupConfirmationService::class)->driverPayload($ride),
@@ -402,14 +403,23 @@ class TaxiDispatchOfferResource
         }
 
         $grossRounded = round(max(0, $gross), 2);
+        $driverShare = round(max(0, $grossRounded - $fee), 2);
+        $customerPays = $grossRounded;
+        $auctionAmount = app(TaxiRideAuction::class)->driverAmount($ride);
+        if ($auctionAmount !== null) {
+            $driverShare = $auctionAmount;
+            $customerPays = null;
+            $fee = null;
+            $percent = null;
+        }
 
         return [
-            'customer_pays' => $grossRounded,
+            'customer_pays' => $customerPays,
             'owner_name' => $ownerName,
             'executor_name' => $executorName,
             'nexa_fee' => $fee,
             'nexa_fee_percent' => $percent,
-            'driver_share' => round(max(0, $grossRounded - $fee), 2),
+            'driver_share' => $driverShare,
             'is_marketplace' => $isMarketplace,
             'is_network' => $isNetwork,
         ];
@@ -472,8 +482,18 @@ class TaxiDispatchOfferResource
             'distance_km' => $planMeters > 0 ? round($planMeters / 1000, 1) : null,
             'duration_seconds' => $planSeconds > 0 ? $planSeconds : null,
             'duration_minutes' => $planSeconds > 0 ? (int) round($planSeconds / 60) : null,
-            'quoted_price' => $ride->quoted_price !== null ? (float) $ride->quoted_price : null,
+            'quoted_price' => self::driverQuotedPrice($ride),
         ];
+    }
+
+    private static function driverQuotedPrice(RideRequest $ride): ?float
+    {
+        $auction = app(TaxiRideAuction::class)->driverAmount($ride);
+        if ($auction !== null) {
+            return $auction;
+        }
+
+        return $ride->quoted_price !== null ? (float) $ride->quoted_price : null;
     }
 
     /**
@@ -491,6 +511,7 @@ class TaxiDispatchOfferResource
             'pets' => 'Huisdieren',
             'winter' => 'Wintersport',
             'golf' => 'Golftas',
+            'stroller' => 'Kinderwagen',
         ];
 
         $items = [];

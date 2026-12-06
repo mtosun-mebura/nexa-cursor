@@ -479,8 +479,8 @@ export function formatTripDuration(seconds?: number | null): string | null {
   const hours = Math.floor(mins / 60);
   const rest = mins % 60;
   if (hours <= 0) return `${rest} min`;
-  if (rest <= 0) return `${hours} u`;
-  return `${hours} u ${rest} min`;
+  if (rest <= 0) return t('{hours} u', { hours });
+  return t('{hours} u {rest} min', { hours, rest });
 }
 
 export function baggageChipLines(input?: {

@@ -114,6 +114,20 @@
                             </td>
                         </tr>
                         <tr>
+                            <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Aanbieding') }}</td>
+                            <td class="min-w-48 w-full">
+                                <select name="service_class" class="kt-select admin-field-fit @error('service_class') border-destructive @enderror" data-kt-select="true">
+                                    @foreach(\App\Modules\NexaTaxi\Support\TaxiServiceClass::labels() as $value => $label)
+                                        <option value="{{ $value }}" {{ old('service_class', 'standard') === $value ? 'selected' : '' }}>{{ __($label) }}</option>
+                                    @endforeach
+                                </select>
+                                <div class="text-xs text-muted-foreground mt-1">{{ __('Welke kaart de klant ziet: Standaard, Luxe, Busje, VIP, Elektrisch of Rolstoeltaxi.') }}</div>
+                                @error('service_class')
+                                    <div class="text-xs text-destructive mt-1" data-validation-error="1" data-validation-error-for="service_class">{{ $message }}</div>
+                                @enderror
+                            </td>
+                        </tr>
+                        <tr>
                             <td class="min-w-56 text-secondary-foreground font-normal align-top">
                                 {{ __('Actief') }}
                             </td>

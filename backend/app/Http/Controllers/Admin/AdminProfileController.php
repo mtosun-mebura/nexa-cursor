@@ -4,12 +4,16 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\EnvService;
+use App\Services\TenantOnboardingService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class AdminProfileController extends Controller
 {
@@ -200,6 +204,52 @@ class AdminProfileController extends Controller
             'success' => true,
             'message' => 'Profiel succesvol bijgewerkt!'
         ]);
+    }
+
+    public function updatePassword(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        abort_unless($user && $user->isSuperAdmin(), 403);
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'string'],
+            'password' => [
+                'required',
+                'string',
+                'min:8',
+                'max:255',
+                'confirmed',
+                'regex:'.TenantOnboardingService::PASSWORD_REGEX,
+            ],
+        ], [
+            'current_password.required' => 'Huidig wachtwoord is verplicht.',
+            'password.required' => 'Nieuw wachtwoord is verplicht.',
+            'password.min' => 'Wachtwoord moet minimaal 8 karakters lang zijn.',
+            'password.confirmed' => 'De wachtwoorden komen niet overeen.',
+            'password.regex' => 'Wachtwoord moet minimaal 1 kleine letter, 1 hoofdletter en 1 cijfer bevatten.',
+        ]);
+
+        if (! Hash::check($validated['current_password'], $user->password)) {
+            throw ValidationException::withMessages([
+                'current_password' => 'Huidig wachtwoord is onjuist.',
+            ]);
+        }
+
+        if (Hash::check($validated['password'], $user->password)) {
+            throw ValidationException::withMessages([
+                'password' => 'Kies een ander wachtwoord dan je huidige wachtwoord.',
+            ]);
+        }
+
+        $user->forceFill([
+            'password' => $validated['password'],
+            'must_change_password' => false,
+        ])->save();
+
+        $request->session()->regenerate();
+
+        return redirect()->route('admin.profile', ['saved' => 1])
+            ->with('success', 'Wachtwoord gewijzigd.');
     }
 
     public function uploadCV(Request $request)

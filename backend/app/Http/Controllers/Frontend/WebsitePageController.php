@@ -89,11 +89,25 @@ class WebsitePageController extends Controller
         return $this->renderPage($page);
     }
 
-    public function showBySlug(string $slug): View
+    public function showBySlug(string $slug): View|\Illuminate\Http\RedirectResponse
     {
         if (in_array(strtolower($slug), self::RESERVED_SLUGS, true)) {
             abort(404);
         }
+
+        // Nexa Taxi: /mijn-boekingen → login (wachtwoord of eenmalige code), daarna Mijn Taxi.
+        if (strtolower($slug) === \App\Services\NexaTaxiWelcomePageService::BOOKINGS_SLUG) {
+            $tenantId = app()->bound('resolved_tenant_id') ? (int) app('resolved_tenant_id') : 0;
+            $nexaTaxi = app(\App\Services\NexaTaxiWelcomePageService::class)->resolveCompany();
+            if ($tenantId > 0 && $nexaTaxi !== null && (int) $nexaTaxi->id === $tenantId) {
+                if (auth()->check()) {
+                    return redirect()->to('/mijn-taxi');
+                }
+
+                return redirect()->to(\App\Services\NexaTaxiWelcomePageService::bookingsLoginUrl());
+            }
+        }
+
         $page = $this->websiteBuilder->getPageBySlug($slug);
         if (! $page) {
             abort(404);

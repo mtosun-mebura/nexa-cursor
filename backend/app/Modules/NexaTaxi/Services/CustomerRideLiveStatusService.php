@@ -574,6 +574,7 @@ class CustomerRideLiveStatusService
             'pets' => 'Huisdieren',
             'winter' => 'Wintersport',
             'golf' => 'Golftas',
+            'stroller' => 'Kinderwagen',
         ];
 
         $items = [];

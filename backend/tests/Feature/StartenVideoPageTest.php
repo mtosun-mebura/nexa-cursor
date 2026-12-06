@@ -24,6 +24,16 @@ class StartenVideoPageTest extends TestCase
             ->assertSee('Open de admin', false);
     }
 
+    public function test_demo_video_shows_the_same_page(): void
+    {
+        $this->get('/demo/video')
+            ->assertOk()
+            ->assertSee('Zo start je met NEXA', false)
+            ->assertSee('starten/video', false)
+            ->assertSee('Chauffeur-app', false)
+            ->assertSee('Contract-app', false);
+    }
+
     public function test_starten_video_supports_http_range(): void
     {
         $this->get('/starten/video', ['Range' => 'bytes=0-1'])

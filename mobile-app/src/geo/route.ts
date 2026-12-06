@@ -241,7 +241,10 @@ async function withAddressSearchHosts(): Promise<string[]> {
   return [primary, API_BASE_DEFAULT];
 }
 
-async function reverseViaBackend(lat: number, lng: number): Promise<string | null> {
+async function reverseViaBackend(
+  lat: number,
+  lng: number
+): Promise<{ address: string; placeName: string | null } | null> {
   const query =
     `lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}`;
   for (const base of await withAddressSearchHosts()) {
@@ -251,9 +254,15 @@ async function reverseViaBackend(lat: number, lng: number): Promise<string | nul
       display_name?: string;
       address?: NominatimAddress;
       name?: string;
+      type?: string;
+      addresstype?: string;
+      class?: string;
+      category?: string;
     };
     const label = compactAddressLabel(data.display_name, data.address, data.name);
-    if (label) return label;
+    if (!label) continue;
+    const placeName = suggestionPlaceName(data) || null;
+    return { address: label, placeName };
   }
   return null;
 }
@@ -267,7 +276,8 @@ export type AddressSuggestion = {
 };
 
 /**
- * Plaatsnaam boven de straat. Een straat, huisnummer of plaatsnaam zelf telt niet.
+ * Plaatsnaam boven de straat. Een straat, huisnummer of kale plaatsnaam telt niet.
+ * Stations ("Station Enschede") en bedrijven blijven wel zichtbaar.
  */
 export function visiblePlaceName(name?: string | null, address?: string | null): string {
   const place = String(name || '').replace(/\s+/g, ' ').trim();
@@ -275,11 +285,14 @@ export function visiblePlaceName(name?: string | null, address?: string | null):
   const line = String(address || '').replace(/\s+/g, ' ').trim();
   if (!line) return place;
   if (place.toLowerCase() === line.toLowerCase()) return '';
+  const placeLower = place.toLowerCase();
+  // "Station X" is altijd een echte POI, ook als X de stadsnaam is.
+  if (/^station\b/i.test(place)) return place;
+
   const parts = line
     .split(',')
     .map((part) => part.trim())
     .filter(Boolean);
-  const placeLower = place.toLowerCase();
   if (parts.some((part) => part.toLowerCase() === placeLower)) return '';
   const street = (parts[0] || '').toLowerCase();
   if (
@@ -289,6 +302,81 @@ export function visiblePlaceName(name?: string | null, address?: string | null):
     return '';
   }
   return place;
+}
+
+/** Callout-tekst: bedrijfs-/stationsnaam, anders straatadres. */
+export function mapCalloutPlaceText(
+  placeName?: string | null,
+  address?: string | null
+): string {
+  const place = visiblePlaceName(placeName, address);
+  if (place) return place;
+  return String(address || '').replace(/\s+/g, ' ').trim();
+}
+
+/** Straat of plaatsnaam op regel 1, stad op regel 2. */
+export function mapCalloutLines(
+  placeName?: string | null,
+  address?: string | null
+): { line: string; city: string } {
+  const full = String(address || '').replace(/\s+/g, ' ').trim();
+  const comma = full.lastIndexOf(',');
+  let street = full;
+  let city = '';
+  if (comma > 0) {
+    street = full.slice(0, comma).trim();
+    city = full
+      .slice(comma + 1)
+      .trim()
+      .replace(/^\d{4}\s?[A-Za-z]{2}\s+/, '');
+    if (/^(nederland|netherlands|the netherlands)$/i.test(city)) city = '';
+  }
+  const place = visiblePlaceName(placeName, address);
+  if (!place) return { line: street || full, city };
+  let line = place;
+  if (
+    city &&
+    place.toLowerCase().endsWith(city.toLowerCase()) &&
+    place.length > city.length + 1
+  ) {
+    line = place.slice(0, place.length - city.length).replace(/[\s,]+$/, '');
+  }
+  return { line: line || place, city };
+}
+
+function suggestionPlaceName(item: {
+  display_name?: string;
+  name?: string;
+  type?: string;
+  addresstype?: string;
+  class?: string;
+  category?: string;
+  address?: NominatimAddress;
+}): string {
+  const category = String(item.category || item.class || '').toLowerCase();
+  const placeType = String(item.type || item.addresstype || '').toLowerCase();
+  const { street, number } = streetPartsFromNominatim(item.display_name, item.address, item.name);
+  const streetPart = [street, number].filter(Boolean).join(' ').trim();
+  const city = stripPostcode(cityFromNominatim(item.display_name, item.address));
+  const streetAndCity = [streetPart, city].filter(Boolean).join(', ');
+  const displayLead = String(item.display_name || '')
+    .split(',')
+    .map((p) => p.trim())
+    .find(Boolean) || '';
+  let poi = String(item.name || '').trim();
+
+  const isStation =
+    category === 'railway' || placeType === 'station' || placeType === 'halt';
+  if (isStation || /^station\b/i.test(displayLead) || /^station\b/i.test(poi)) {
+    if (/^station\b/i.test(displayLead)) return displayLead;
+    if (poi && !/^station\b/i.test(poi)) return `Station ${poi}`;
+    if (poi) return poi;
+    return displayLead;
+  }
+
+  const fromName = visiblePlaceName(poi, streetAndCity);
+  if (fromName) return fromName;
+  return visiblePlaceName(displayLead, streetAndCity);
 }
 
 /** Suggestie: straat + huisnummer en plaats. Geen postcode of wijk. */
@@ -397,9 +485,7 @@ function parseAddressSuggestions(data: unknown, q: string): AddressSuggestion[] 
     const { street, number } = streetPartsFromNominatim(item.display_name, item.address, item.name);
     const poi = String(item.name || '').trim();
     if (!street && (!poi || isNlPostcode(poi))) continue;
-    const streetPart = [street, number].filter(Boolean).join(' ').trim();
-    const city = stripPostcode(cityFromNominatim(item.display_name, item.address));
-    const placeName = visiblePlaceName(poi, [streetPart, city].filter(Boolean).join(', '));
+    const placeName = suggestionPlaceName(item);
 
     const labelKey = label.toLowerCase();
     if (seenLabels.has(labelKey)) {
@@ -419,7 +505,10 @@ function parseAddressSuggestions(data: unknown, q: string): AddressSuggestion[] 
       lat,
       lng,
       placeName,
-      score: suggestionMatchScore(label, q),
+      // Boost suggesties met bedrijfs-/stationsnaam bij match op query.
+      score:
+        suggestionMatchScore(label, q) +
+        (placeName ? suggestionMatchScore(placeName, q) : 0),
     });
   }
 
@@ -529,9 +618,14 @@ export async function resolveCurrentPickup(): Promise<GeoPoint> {
     );
   }
 
-  const backendName = await reverseViaBackend(lat, lng);
-  if (backendName) {
-    return { lat, lng, address: backendName };
+  const backend = await reverseViaBackend(lat, lng);
+  if (backend) {
+    return {
+      lat,
+      lng,
+      address: backend.address,
+      placeName: backend.placeName,
+    };
   }
 
   try {

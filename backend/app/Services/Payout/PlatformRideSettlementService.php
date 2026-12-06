@@ -96,6 +96,12 @@ class PlatformRideSettlementService
         $feePercent = $calc['percent'];
         $feeAmount = $calc['fee'];
         $net = round(max(0, $gross - $feeAmount), 2);
+        $auctionPayout = app(\App\Modules\NexaTaxi\Services\TaxiRideAuction::class)->driverAmount($ride);
+        if ($auctionPayout !== null && $model === RidePlatformSettlement::MODEL_MARKETPLACE) {
+            $net = round(min($gross, $auctionPayout), 2);
+            $feeAmount = round(max(0, $gross - $net), 2);
+            $feePercent = $gross > 0 ? (int) round(($feeAmount / $gross) * 100) : 0;
+        }
 
         $ownerId = (int) ($ride->company_id ?? 0) ?: null;
         $fulfillerId = (int) ($ride->executingCompanyId() ?? 0) ?: null;

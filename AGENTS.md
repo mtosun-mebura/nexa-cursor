@@ -13,6 +13,7 @@ Token-efficient map for Cursor and Claude. **Do not duplicate** these rules in c
 | Skill | When |
 |-------|------|
 | `nexa-taxi-app-design` | Mobile app UX: design map, heroes, header/footer, CTAs, tokens, Exact Pack, new-ride sounds, archive/restore motions (all roles) |
+| `admin-responsive` | New or changed admin Blade pages: phone and desktop layout |
 | `graphify` | Architecture blueprint, cross-file impact, `/graphify` |
 | `security-audit` | Security audit / vulnerability hunt |
 | `jev-ultrafast` | Browser automation / UI walkthroughs |

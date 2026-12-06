@@ -106,6 +106,88 @@
                 </div>
             </div>
 
+            <div class="kt-card w-full min-w-0">
+                <div class="kt-card-header flex flex-wrap items-center justify-between gap-3 px-5 py-5">
+                    <h3 class="kt-card-title mb-0">{{ __('Aanbiedingen') }}</h3>
+                </div>
+                <div class="kt-card-content p-0">
+                    <div class="px-3 sm:px-5 pb-3 min-w-0">
+                        <p class="text-sm text-muted-foreground mb-3">
+                            {{ __('Standaard gebruikt het tarief 1-4. Busje gebruikt 5-8. De overige types zijn een percentage bovenop de standaardprijs. De boekingskorting gaat daarna van die prijs af.') }}
+                        </p>
+                        <table class="kt-table kt-table-border-dashed align-middle text-sm text-muted-foreground wizard-onboarding-form-table w-full">
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal align-top pt-4">{{ __('Boekingskorting (%)') }}</td>
+                                <td class="min-w-48 w-full pt-4">
+                                    <input type="number" name="booking_discount_percent" class="kt-input admin-field-fit @error('booking_discount_percent') border-destructive @enderror"
+                                           value="{{ old('booking_discount_percent', $bookingDiscountPercent ?? 0) }}" min="0" max="100" step="1">
+                                    <div class="text-xs text-muted-foreground mt-1">{{ __('Korting op de berekende ritprijs, voor de klant. 0 = geen korting. Staat ook op de website-boeking.') }}</div>
+                                    @error('booking_discount_percent')<div class="text-xs text-destructive mt-1">{{ $message }}</div>@enderror
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Luxe (%)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="markup_luxury" class="kt-input admin-field-fit" value="{{ old('markup_luxury', $offerMarkups['luxury'] ?? 20) }}" min="0" max="300" step="1">
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('VIP (%)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="markup_vip" class="kt-input admin-field-fit" value="{{ old('markup_vip', $offerMarkups['vip'] ?? 35) }}" min="0" max="300" step="1">
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Elektrisch (%)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="markup_electric" class="kt-input admin-field-fit" value="{{ old('markup_electric', $offerMarkups['electric'] ?? 10) }}" min="0" max="300" step="1">
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Rolstoeltaxi (%)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="markup_wheelchair" class="kt-input admin-field-fit" value="{{ old('markup_wheelchair', $offerMarkups['wheelchair'] ?? 45) }}" min="0" max="300" step="1">
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="kt-card w-full min-w-0">
+                <div class="kt-card-header flex flex-wrap items-center justify-between gap-3 px-5 py-5">
+                    <h3 class="kt-card-title mb-0">{{ __('Veiling naar chauffeurs') }}</h3>
+                </div>
+                <div class="kt-card-content p-0">
+                    <div class="px-3 sm:px-5 pb-3 min-w-0">
+                        <p class="text-sm text-muted-foreground mb-3">
+                            {{ __('De klant betaalt de getoonde prijs. Chauffeurs zien alleen een lager startbedrag. Reageert niemand, dan gaat er een nieuwe ronde uit met een hoger bedrag. Er blijft altijd minstens € 50 tussen wat de klant betaalt en wat de chauffeur krijgt. Na 30 minuten zonder acceptatie stopt het stijgen en krijgt de klant de keuze om te wachten of te annuleren.') }}
+                        </p>
+                        <table class="kt-table kt-table-border-dashed align-middle text-sm text-muted-foreground wizard-onboarding-form-table w-full">
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Start (% van klantprijs)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="auction_open_percent" class="kt-input admin-field-fit" value="{{ old('auction_open_percent', $auctionOpenPercent ?? 58) }}" min="1" max="100" step="1">
+                                    <div class="text-xs text-muted-foreground mt-1">{{ __('Voorbeeld: 58% van € 260 is ongeveer € 150.') }}</div>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Stap omhoog (€)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="auction_step_euro" class="kt-input admin-field-fit" value="{{ old('auction_step_euro', $auctionStepEuro ?? 5) }}" min="0.5" max="100" step="0.5">
+                                </td>
+                            </tr>
+                            <tr>
+                                <td class="min-w-56 text-secondary-foreground font-normal">{{ __('Nieuwe ronde na (minuten)') }}</td>
+                                <td class="min-w-48 w-full">
+                                    <input type="number" name="auction_step_minutes" class="kt-input admin-field-fit" value="{{ old('auction_step_minutes', $auctionStepMinutes ?? 3) }}" min="1" max="30" step="1">
+                                </td>
+                            </tr>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
             <div class="flex flex-wrap items-center justify-end w-full min-w-0">
                 <button type="button" class="kt-btn kt-btn-primary shrink-0" data-add-range>
                     <i class="ki-filled ki-plus me-2"></i> {{ __('Personenbereik toevoegen') }}

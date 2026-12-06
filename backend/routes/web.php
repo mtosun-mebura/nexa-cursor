@@ -778,6 +778,7 @@ Route::middleware(['web', 'admin', 'admin.password.changed', 'admin.tenant.sync'
     // Profile
     Route::get('profile', [AdminProfileController::class, 'index'])->name('profile');
     Route::post('profile/update', [AdminProfileController::class, 'update'])->name('profile.update');
+    Route::post('profile/password', [AdminProfileController::class, 'updatePassword'])->name('profile.password');
     Route::post('profile/photo', [AdminProfileController::class, 'uploadPhoto'])->name('profile.photo');
     Route::post('profile/cv', [AdminProfileController::class, 'uploadCV'])->name('profile.cv');
     Route::post('profile/cv/remove', [AdminProfileController::class, 'removeCV'])->name('profile.cv.remove');
@@ -1150,6 +1151,7 @@ Route::get('/', function (Request $request) {
 
 Route::get('/starten', [\App\Http\Controllers\Frontend\LegalPagesController::class, 'starten'])->name('starten');
 Route::get('/starten/video', [\App\Http\Controllers\Frontend\LegalPagesController::class, 'startenVideo'])->name('starten.video');
+Route::get('/demo/video', [\App\Http\Controllers\Frontend\LegalPagesController::class, 'starten'])->name('demo.video');
 
 Route::get('/sitemap.xml', [SitemapController::class, 'index'])->name('sitemap');
 Route::get('/robots.txt', RobotsTxtController::class)->name('robots');

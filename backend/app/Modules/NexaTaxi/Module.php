@@ -54,6 +54,14 @@ class Module extends BaseModule
                 'order' => 10,
             ],
             [
+                'key' => 'baggage_fit',
+                'title' => 'Bagage',
+                'route' => 'admin.taxi.baggage.edit',
+                'icon' => 'ki-filled ki-briefcase',
+                'super_admin_only' => true,
+                'order' => 12,
+            ],
+            [
                 'key' => 'tarieven',
                 'title' => 'Tarieven',
                 'route' => 'admin.taxi.tarieven.edit',

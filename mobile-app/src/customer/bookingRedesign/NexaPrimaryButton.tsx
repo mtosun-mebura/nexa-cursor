@@ -61,12 +61,12 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   btn: {
-    minHeight: 54,
+    minHeight: 46,
     borderRadius: theme.radius.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingVertical: 10,
   },
   row: {
     flexDirection: 'row',

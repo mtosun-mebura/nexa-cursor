@@ -789,21 +789,54 @@
     max-height: none;
     overflow: hidden;
   }
-  /* Hero banner: houd hoogte in toom bij breed productbeeld */
+  /* Hero banner: ~21:10 — vol voertuig zichtbaar; light/dark zelfde framing */
   .modern-home-hero--has-image {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 21 / 10;
+    min-height: clamp(14rem, 38vw, 28rem);
+    max-height: min(72vh, 32rem);
     background-color: #07111f;
   }
   .modern-home-hero--has-image .modern-home-hero__media {
-    max-height: min(48vh, 26rem);
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    z-index: 0;
   }
-  .modern-home-hero--has-image .modern-home-hero__media .website-image-carousel-fit,
   .modern-home-hero--has-image .modern-home-hero__image {
+    position: absolute;
+    inset: 0;
     display: block;
     width: 100% !important;
-    height: auto !important;
-    max-height: min(48vh, 26rem);
+    height: 100% !important;
+    max-height: none !important;
     object-fit: cover;
-    object-position: center;
+    object-position: center center;
+    transform: none;
+    transition: opacity 0.25s ease;
+  }
+  .modern-home-hero--has-image .modern-home-hero__image--light {
+    opacity: 1;
+    z-index: 1;
+  }
+  .modern-home-hero--has-image .modern-home-hero__image--dark {
+    opacity: 0;
+    z-index: 2;
+  }
+  .dark .modern-home-hero--has-image .modern-home-hero__image--light {
+    opacity: 0;
+  }
+  .dark .modern-home-hero--has-image .modern-home-hero__image--dark {
+    opacity: 1;
+  }
+  .modern-home-hero--has-image .modern-home-hero__caption-overlay {
+    position: relative !important;
+    inset: auto !important;
+    z-index: 10;
+    min-height: inherit;
+    width: 100%;
+    box-sizing: border-box;
   }
   .carousel-caption-text-block:not(.hero-caption-text-block) {
     display: block;
@@ -871,28 +904,24 @@
     font-size: inherit;
     line-height: inherit;
   }
+  @media (max-width: 1023px) {
+    .modern-home-hero--has-image {
+      aspect-ratio: 16 / 9;
+      min-height: clamp(13rem, 42vw, 22rem);
+      max-height: min(58vh, 26rem);
+    }
+  }
   @media (max-width: 767px) {
     .modern-home-hero--has-image {
-      --hero-mobile-min-height: min(46dvh, 22rem);
+      --hero-mobile-min-height: clamp(12rem, 56vw, 18rem);
+      aspect-ratio: 4 / 3;
       min-height: var(--hero-mobile-min-height);
+      max-height: min(52vh, 22rem);
       background-color: #07111f;
     }
-    .modern-home-hero--has-image .modern-home-hero__media {
-      position: absolute;
-      inset: 0;
-      max-height: none;
-      height: 100%;
-      width: 100%;
-    }
-    .modern-home-hero--has-image .modern-home-hero__media .website-image-carousel-fit,
     .modern-home-hero--has-image .modern-home-hero__image {
-      position: absolute;
-      inset: 0;
-      width: 100% !important;
-      height: 100% !important;
-      max-height: none !important;
-      object-fit: cover;
-      object-position: 20% center;
+      /* Auto rechts-midden blijft in beeld bij smaller crop */
+      object-position: 62% center;
     }
     .modern-home-hero--has-image .modern-home-hero__caption-overlay {
       position: relative;

@@ -15,6 +15,7 @@ class Vehicle extends Model
         'company_id',
         'name',
         'type',
+        'service_class',
         'license_plate',
         'seats',
         'person_range',

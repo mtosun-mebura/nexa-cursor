@@ -29,12 +29,17 @@
         $isComponent = $componentService::isComponentKey($sectionKey);
         $component = $isComponent ? $componentService->getById($componentService::componentIdFromKey($sectionKey)) : null;
     @endphp
-    @if($isComponent && (($component && view()->exists($component->view ?? '')) || $sectionKey === 'component:nexa.recente_vacatures' || $sectionKey === 'component:taxi.tarieven' || $sectionKey === 'component:taxi.boekingsmodule' || $sectionKey === 'component:taxi.boekingsmodule_v2' || $sectionKey === 'component:taxi.algemene_boekingsmodule' || $sectionKey === 'component:website.google_reviews' || $sectionKey === 'component:nexa.google_reviews' || $sectionKey === 'component:website.nexa_modules_overview'))
+    @if($isComponent && (($component && view()->exists($component->view ?? '')) || $sectionKey === 'component:nexa.recente_vacatures' || $sectionKey === 'component:taxi.tarieven' || $sectionKey === 'component:taxi.boekingsmodule' || $sectionKey === 'component:taxi.boekingsmodule_v2' || $sectionKey === 'component:taxi.algemene_boekingsmodule' || $sectionKey === 'component:taxi.app_booking_tip' || $sectionKey === 'component:website.google_reviews' || $sectionKey === 'component:nexa.google_reviews' || $sectionKey === 'component:website.nexa_modules_overview'))
         @if($visibility[$sectionKey] ?? true)
         @if($sectionKey === 'component:nexa.recente_vacatures' && $isNexaOrSkillmatching && view()->exists('frontend.website.components.recente-vacatures'))
             @include('frontend.website.components.recente-vacatures', ['jobs' => $jobs ?? collect()])
         @elseif($sectionKey === 'component:taxi.tarieven' && view()->exists('frontend.website.components.nexataxi-tarieven'))
             @include('frontend.website.components.nexataxi-tarieven', ['homeSections' => $homeSections ?? [], 'sectionKey' => $sectionKey, 'websitePageCompanyId' => isset($page) && $page->company_id ? (int) $page->company_id : null])
+        @elseif($sectionKey === 'component:taxi.app_booking_tip' && view()->exists('frontend.website.components.nexataxi-app-booking-tip'))
+            @include('frontend.website.components.nexataxi-app-booking-tip', [
+                'homeSections' => $homeSections ?? [],
+                'sectionKey' => $sectionKey,
+            ])
         @elseif($sectionKey === 'component:taxi.boekingsmodule_v2' && view()->exists('frontend.website.components.nexataxi-boekingsmodule-v2'))
             @include('frontend.website.components.nexataxi-boekingsmodule-v2', [
                 'homeSections' => $homeSections ?? [],
@@ -76,7 +81,14 @@
     @endphp
     @if($base === 'hero' && $v(''))
 @php
-    $heroBgUrl = !empty($sectionData['background_image_url']) ? app(\App\Services\WebsiteBuilderService::class)->storageUrlToDisplayUrl($sectionData['background_image_url']) : '';
+    $heroUrlHelper = app(\App\Services\WebsiteBuilderService::class);
+    $heroBgUrlLight = !empty($sectionData['background_image_url']) ? $heroUrlHelper->storageUrlToDisplayUrl($sectionData['background_image_url']) : '';
+    $heroBgUrlDark = !empty($sectionData['background_image_url_dark']) ? $heroUrlHelper->storageUrlToDisplayUrl($sectionData['background_image_url_dark']) : '';
+    if ($heroBgUrlDark === '') {
+        $heroBgUrlDark = $heroBgUrlLight;
+    }
+    $heroBgUrl = $heroBgUrlLight !== '' ? $heroBgUrlLight : $heroBgUrlDark;
+    $heroHasSeparateDarkImage = $heroBgUrlLight !== '' && $heroBgUrlDark !== '' && $heroBgUrlDark !== $heroBgUrlLight;
     $heroBgStyle = $heroBgUrl !== '' ? 'background-image: url(' . e($heroBgUrl) . ');' : '';
     $overlayFrom = $sectionData['overlay_color_from'] ?? '#1e3a8a';
     $overlayTo = $sectionData['overlay_color_to'] ?? '#312e81';
@@ -136,15 +148,21 @@
 <!-- Hero -->
 <section class="modern-home-hero relative overflow-hidden scroll-reveal-section {{ $heroBgUrl === '' ? 'py-16 md:py-24 bg-gradient-to-br from-blue-600 via-blue-700 to-purple-800 dark:from-gray-900 dark:via-blue-900 dark:to-purple-900' : 'modern-home-hero--has-image' }}" data-scroll-reveal>
     @if($heroBgUrl !== '')
-    <div class="website-image-carousel-media modern-home-hero__media relative z-0 w-full" aria-hidden="true">
+    <div class="modern-home-hero__media relative z-0 w-full" aria-hidden="true">
+        @if($heroHasSeparateDarkImage)
+        {{-- Beide stacked; opacity-toggle houdt framing gelijk bij light/dark-wissel --}}
+        <img src="{{ $heroBgUrlLight }}" alt="" class="modern-home-hero__image modern-home-hero__image--light" loading="eager" decoding="async" referrerpolicy="no-referrer">
+        <img src="{{ $heroBgUrlDark }}" alt="" class="modern-home-hero__image modern-home-hero__image--dark" loading="eager" decoding="async" referrerpolicy="no-referrer">
+        @else
         <img src="{{ $heroBgUrl }}" alt="" class="modern-home-hero__image" loading="eager" decoding="async" referrerpolicy="no-referrer">
+        @endif
     </div>
     <div class="absolute inset-0 z-[1] pointer-events-none" style="{{ $heroOverlayStyle }}" aria-hidden="true"></div>
     @endif
     @if(!empty($sectionData['overlay']))
     <div class="absolute inset-0 z-[2] bg-black/10 dark:bg-black/20 pointer-events-none" aria-hidden="true"></div>
     @endif
-    <div class="{{ $heroHasImage ? 'modern-home-hero__caption-overlay absolute inset-0 z-10 flex justify-center px-3 sm:px-5 pointer-events-none ' . $heroCaptionPositionClass : '' }}">
+    <div class="{{ $heroHasImage ? 'modern-home-hero__caption-overlay z-10 flex justify-center px-3 sm:px-5 pointer-events-none ' . $heroCaptionPositionClass : '' }}">
     <div class="website-section-inner {{ $heroHasImage ? 'w-full relative pointer-events-auto modern-home-hero__caption-inner' : 'relative z-10' }}">
         @php
             $heroRevealDur = '0.7s';

@@ -315,6 +315,88 @@
     </div>
     </div>
 
+    @if($user->isSuperAdmin())
+    <div class="kt-card w-full min-w-0 mb-5 lg:mb-7.5">
+        <div class="kt-card-header flex flex-wrap items-center justify-between gap-3 px-5 py-5">
+            <h3 class="kt-card-title mb-0">Wachtwoord</h3>
+        </div>
+        <div class="kt-card-content p-0">
+            <form method="POST"
+                  action="{{ route('admin.profile.password') }}"
+                  class="min-w-0"
+                  data-validate="true"
+                  novalidate>
+                @csrf
+                <div class="px-3 sm:px-5 pb-3 min-w-0">
+                    <table class="kt-table kt-table-border-dashed align-middle text-sm text-muted-foreground wizard-onboarding-form-table w-full">
+                        <tr>
+                            <td class="min-w-56 text-secondary-foreground font-normal">Huidig wachtwoord</td>
+                            <td class="min-w-48 w-full">
+                                <input type="password"
+                                       name="current_password"
+                                       id="profile-current-password"
+                                       class="kt-input w-full max-w-md @error('current_password') border-destructive @enderror"
+                                       autocomplete="current-password"
+                                       required
+                                       data-validate-as="text"
+                                       aria-invalid="{{ $errors->has('current_password') ? 'true' : 'false' }}">
+                                <div class="field-feedback text-sm mt-1" data-field="current_password" aria-live="polite"></div>
+                                @error('current_password')
+                                    <p class="text-sm text-destructive mt-1 mb-0 laravel-inline-error"
+                                       data-laravel-field="current_password"
+                                       data-laravel-message="{{ $message }}">{{ $message }}</p>
+                                @enderror
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-secondary-foreground font-normal">Nieuw wachtwoord</td>
+                            <td class="min-w-48 w-full">
+                                <input type="password"
+                                       name="password"
+                                       id="profile-password"
+                                       class="kt-input w-full max-w-md @error('password') border-destructive @enderror"
+                                       autocomplete="new-password"
+                                       required
+                                       minlength="8"
+                                       aria-invalid="{{ $errors->has('password') ? 'true' : 'false' }}">
+                                <p class="text-xs text-muted-foreground mt-1 mb-0">Minimaal 8 tekens, met een hoofdletter, een kleine letter en een cijfer.</p>
+                                <div class="field-feedback text-sm mt-1" data-field="password" aria-live="polite"></div>
+                                @error('password')
+                                    <p class="text-sm text-destructive mt-1 mb-0 laravel-inline-error"
+                                       data-laravel-field="password"
+                                       data-laravel-message="{{ $message }}">{{ $message }}</p>
+                                @enderror
+                            </td>
+                        </tr>
+                        <tr>
+                            <td class="text-secondary-foreground font-normal">Herhaal nieuw wachtwoord</td>
+                            <td class="min-w-48 w-full">
+                                <input type="password"
+                                       name="password_confirmation"
+                                       id="profile-password-confirmation"
+                                       class="kt-input w-full max-w-md @error('password_confirmation') border-destructive @enderror"
+                                       autocomplete="new-password"
+                                       required
+                                       minlength="8"
+                                       aria-invalid="{{ $errors->has('password_confirmation') ? 'true' : 'false' }}">
+                                <div class="field-feedback text-sm mt-1" data-field="password_confirmation" aria-live="polite"></div>
+                                @error('password_confirmation')
+                                    <p class="text-sm text-destructive mt-1 mb-0 laravel-inline-error"
+                                       data-laravel-field="password_confirmation"
+                                       data-laravel-message="{{ $message }}">{{ $message }}</p>
+                                @enderror
+                            </td>
+                        </tr>
+                    </table>
+                </div>
+                <div class="admin-form-actions flex flex-wrap items-center justify-end gap-2.5 px-5 pb-5 w-full min-w-0">
+                    <button type="submit" class="kt-btn kt-btn-primary">Wachtwoord opslaan</button>
+                </div>
+            </form>
+        </div>
+    </div>
+    @endif
+
     @if($user->company)
     <!-- Bedrijfsgegevens -->
     <div class="flex flex-col xl:flex-row gap-5 lg:gap-7.5">
@@ -2944,6 +3026,12 @@ async function removeExperience(experienceId) {
     </div>
   </div>
 </div>
+
+@if($user->isSuperAdmin())
+@push('scripts')
+<script src="{{ asset('assets/js/form-validation.js') }}"></script>
+@endpush
+@endif
 
 @endsection
 

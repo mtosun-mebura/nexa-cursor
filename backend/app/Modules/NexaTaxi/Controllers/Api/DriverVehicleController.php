@@ -7,6 +7,8 @@ use App\Modules\NexaTaxi\Models\DriverAvailability;
 use App\Modules\NexaTaxi\Models\DriverSchedule;
 use App\Modules\NexaTaxi\Models\RideRequest;
 use App\Modules\NexaTaxi\Models\Vehicle;
+use App\Modules\NexaTaxi\Support\TaxiServiceClass;
+use App\Modules\NexaTaxi\Support\TaxiServiceClassSchema;
 use App\Modules\NexaTaxi\Services\TaxiDriverProfileMediaService;
 use App\Services\ModuleDatabaseService;
 use Illuminate\Http\JsonResponse;
@@ -19,6 +21,7 @@ class DriverVehicleController extends Controller
     public function index(Request $request, ModuleDatabaseService $moduleDb, TaxiDriverProfileMediaService $media): JsonResponse
     {
         $conn = $moduleDb->getModuleConnectionName('taxi');
+        TaxiServiceClassSchema::ensure($conn);
         $companyId = (int) $request->attributes->get('taxi_company_id');
 
         $vehicles = Vehicle::on($conn)
@@ -34,6 +37,7 @@ class DriverVehicleController extends Controller
     public function store(Request $request, ModuleDatabaseService $moduleDb, TaxiDriverProfileMediaService $media): JsonResponse
     {
         $conn = $moduleDb->getModuleConnectionName('taxi');
+        TaxiServiceClassSchema::ensure($conn);
         $companyId = (int) $request->attributes->get('taxi_company_id');
         $validated = $this->validateVehicle($request);
 
@@ -41,6 +45,7 @@ class DriverVehicleController extends Controller
             'company_id' => $companyId,
             'name' => $validated['name'],
             'type' => $validated['type'],
+            'service_class' => $validated['service_class'],
             'license_plate' => $validated['license_plate'],
             'person_range' => $validated['person_range'],
             'seats' => $this->seatsForRange($validated['person_range']),
@@ -60,12 +65,14 @@ class DriverVehicleController extends Controller
     {
         $conn = $moduleDb->getModuleConnectionName('taxi');
         $companyId = (int) $request->attributes->get('taxi_company_id');
+        TaxiServiceClassSchema::ensure($conn);
         $row = $this->findVehicle($conn, $companyId, $vehicleId);
         $validated = $this->validateVehicle($request);
 
         $row->update([
             'name' => $validated['name'],
             'type' => $validated['type'],
+            'service_class' => $validated['service_class'],
             'license_plate' => $validated['license_plate'],
             'person_range' => $validated['person_range'],
             'seats' => $this->seatsForRange($validated['person_range']),
@@ -121,6 +128,7 @@ class DriverVehicleController extends Controller
             'type' => ['required', Rule::in(array_keys(Vehicle::typeLabels()))],
             'license_plate' => ['required', 'string', 'max:20'],
             'person_range' => ['required', Rule::in(array_keys(Vehicle::personRangeLabels()))],
+            'service_class' => ['nullable', Rule::in(TaxiServiceClass::keys())],
         ], [
             'name.required' => 'Vul een naam in.',
             'type.required' => 'Kies een type.',
@@ -133,6 +141,9 @@ class DriverVehicleController extends Controller
             'type' => $validated['type'],
             'license_plate' => $validated['license_plate'],
             'person_range' => $validated['person_range'],
+            'service_class' => TaxiServiceClass::isKnown($validated['service_class'] ?? null)
+                ? $validated['service_class']
+                : TaxiServiceClass::inferredFromVehicle(null, $validated['type']),
         ];
     }
 
@@ -167,6 +178,10 @@ class DriverVehicleController extends Controller
             'type_label' => Vehicle::typeLabels()[$type] ?? $type,
             'person_range' => $range,
             'person_range_label' => Vehicle::personRangeLabels()[$range] ?? $range,
+            'service_class' => TaxiServiceClass::inferredFromVehicle($vehicle->service_class ?? null, $type),
+            'service_class_label' => TaxiServiceClass::label(
+                TaxiServiceClass::inferredFromVehicle($vehicle->service_class ?? null, $type)
+            ),
             'label' => $vehicle->fleetLabel(),
             'photo_url' => $media->publicUrlFor($path),
         ];

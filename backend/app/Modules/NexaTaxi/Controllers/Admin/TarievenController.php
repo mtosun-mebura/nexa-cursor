@@ -5,6 +5,8 @@ namespace App\Modules\NexaTaxi\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Company;
 use App\Modules\NexaTaxi\Models\DefaultRate;
+use App\Modules\NexaTaxi\Services\TaxiDispatchSettingsService;
+use App\Modules\NexaTaxi\Services\TaxiOfferSettings;
 use App\Modules\NexaTaxi\Support\DefaultRateSchema;
 use App\Modules\NexaTaxi\Traits\UsesModuleDatabase;
 use App\Support\Admin\AdminTenantScope;
@@ -25,12 +27,19 @@ class TarievenController extends Controller
         $eveningNight = DefaultRate::eveningNightSettings($rates->first());
         $platformRatesForImport = $this->platformRatesForImport($conn, $scopeCompanyId);
 
+        $offerSettings = app(TaxiOfferSettings::class);
+
         return view('taxi::admin.tarieven.edit', [
             'rates' => $rates,
             'eveningNight' => $eveningNight,
             'scopeCompanyId' => $scopeCompanyId,
             'scopeCompanyName' => $this->scopeCompanyName($scopeCompanyId),
             'platformRatesForImport' => $platformRatesForImport,
+            'bookingDiscountPercent' => app(TaxiDispatchSettingsService::class)->bookingDiscountPercent($scopeCompanyId),
+            'offerMarkups' => $offerSettings->markups($scopeCompanyId),
+            'auctionOpenPercent' => $offerSettings->auctionOpenPercent($scopeCompanyId),
+            'auctionStepEuro' => $offerSettings->auctionStepEuro($scopeCompanyId),
+            'auctionStepMinutes' => $offerSettings->auctionStepMinutes($scopeCompanyId),
         ]);
     }
 
@@ -96,6 +105,14 @@ class TarievenController extends Controller
             'evening_night_multiplier' => 'required|numeric|min:1|max:5',
             'evening_night_from_hour' => 'required|integer|min:0|max:23',
             'evening_night_until_hour' => 'required|integer|min:0|max:23',
+            'booking_discount_percent' => 'nullable|integer|min:0|max:100',
+            'markup_luxury' => 'nullable|integer|min:0|max:300',
+            'markup_vip' => 'nullable|integer|min:0|max:300',
+            'markup_electric' => 'nullable|integer|min:0|max:300',
+            'markup_wheelchair' => 'nullable|integer|min:0|max:300',
+            'auction_open_percent' => 'nullable|integer|min:1|max:100',
+            'auction_step_euro' => 'nullable|numeric|min:0.5|max:100',
+            'auction_step_minutes' => 'nullable|integer|min:1|max:30',
         ]);
 
         $eveningNight = [
@@ -143,6 +160,20 @@ class TarievenController extends Controller
         if (! empty($toDelete)) {
             DefaultRate::queryForCompany($conn, $scopeCompanyId)->whereIn('person_range', $toDelete)->delete();
         }
+
+        app(TaxiDispatchSettingsService::class)->setBookingDiscountPercent(
+            (int) $request->input('booking_discount_percent', 0),
+            $scopeCompanyId
+        );
+        app(TaxiOfferSettings::class)->save([
+            'markup_luxury' => (int) $request->input('markup_luxury', TaxiOfferSettings::DEFAULT_MARKUP_LUXURY),
+            'markup_vip' => (int) $request->input('markup_vip', TaxiOfferSettings::DEFAULT_MARKUP_VIP),
+            'markup_electric' => (int) $request->input('markup_electric', TaxiOfferSettings::DEFAULT_MARKUP_ELECTRIC),
+            'markup_wheelchair' => (int) $request->input('markup_wheelchair', TaxiOfferSettings::DEFAULT_MARKUP_WHEELCHAIR),
+            'auction_open_percent' => (int) $request->input('auction_open_percent', TaxiOfferSettings::DEFAULT_AUCTION_OPEN_PERCENT),
+            'auction_step_euro' => (float) $request->input('auction_step_euro', TaxiOfferSettings::DEFAULT_AUCTION_STEP_EURO),
+            'auction_step_minutes' => (int) $request->input('auction_step_minutes', TaxiOfferSettings::DEFAULT_AUCTION_STEP_MINUTES),
+        ], $scopeCompanyId);
 
         if ($scopeCompanyId) {
             \App\Support\TenantPublicCache::bump($scopeCompanyId);

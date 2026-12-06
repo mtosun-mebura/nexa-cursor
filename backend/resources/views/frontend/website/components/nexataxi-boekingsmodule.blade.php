@@ -201,6 +201,7 @@
     @endif
     <div class="flex {{ $moduleAlignClass }} w-full">
     <div class="booking-module-outer w-full" @if($moduleOuterStyle !== '') style="{{ $moduleOuterStyle }}" @endif>
+    @include('frontend.website.components.partials.nexataxi-boekingsmodule-app-store-buttons')
     <div class="booking-module-card booking-module-reveal-item rounded-xl border p-0 shadow-sm bg-neutral-primary text-heading"
         style="{{ $moduleShellStyle }}">
         @if(! empty($bookingNoVehicles))
@@ -415,6 +416,7 @@
                 <div class="booking-step-panels-shell w-full" data-booking-step-panels-shell>
                 <div class="hidden" id="booking-panel-baggage" role="tabpanel" aria-labelledby="booking-tab-baggage" data-step-panel="baggage">
                     <h3 class="booking-module-step-heading font-semibold mb-4" style="{{ $stepHeadingStyle }}">{{ e($stepLabelByLogical['baggage'] ?? 'Bagage') }}</h3>
+                    <p class="hidden mb-4 text-sm font-bold text-yellow-400 dark:text-yellow-300" data-baggage-van-upgrade-notice role="status"></p>
                     <div class="booking-baggage-layout">
                         <div class="space-y-4">
                             <p class="text-sm text-body">Kies je bagage en geef per type het aantal door.</p>
@@ -491,6 +493,17 @@
                                             <span class="absolute left-5 top-1/2 -translate-y-1/2 text-fg-brand text-base font-semibold leading-none z-[1] pointer-events-none" data-route-field-label>van</span>
                                             <input type="text" style="padding-left: 70px;" class="booking-route-input-short booking-route-input-short--with-locate bg-neutral-secondary-medium border border-default-medium text-heading text-sm rounded-lg focus:ring-brand focus:border-brand block w-full py-3.5 shadow-xs placeholder:text-body" data-field="pickup_address" name="pickup_address" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="{{ e($texts['pickup_placeholder'] ?? 'straatnaam met huisnummer') }}">
                                             <button type="button"
+                                                    class="booking-route-clear-btn"
+                                                    data-route-address-clear="pickup"
+                                                    aria-label="Ophaaladres wissen"
+                                                    tabindex="-1">
+                                                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none">
+                                                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"></circle>
+                                                    <path d="M9 9l6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                                                    <path d="M15 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                                                </svg>
+                                            </button>
+                                            <button type="button"
                                                     class="booking-route-locate-btn"
                                                     data-pickup-locate-btn
                                                     aria-label="Gebruik mijn huidige locatie"
@@ -518,7 +531,18 @@
                                     <div class="relative booking-route-field-row" data-route-row="dropoff">
                                         <div class="relative w-full min-w-0" data-route-icon-align-target>
                                             <span class="absolute left-5 top-1/2 -translate-y-1/2 text-fg-brand text-base font-semibold leading-none z-[1] pointer-events-none" data-route-field-label>naar</span>
-                                            <input type="text" style="padding-left: 70px;" class="booking-route-input-short bg-neutral-secondary-medium border border-default-medium text-heading text-sm rounded-lg focus:ring-brand focus:border-brand block w-full pe-3 py-3.5 shadow-xs placeholder:text-body" data-field="dropoff_address" name="dropoff_address" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="{{ e($texts['dropoff_placeholder'] ?? 'straatnaam met huisnummer') }}">
+                                            <input type="text" style="padding-left: 70px;" class="booking-route-input-short booking-route-input-short--with-clear bg-neutral-secondary-medium border border-default-medium text-heading text-sm rounded-lg focus:ring-brand focus:border-brand block w-full py-3.5 shadow-xs placeholder:text-body" data-field="dropoff_address" name="dropoff_address" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="{{ e($texts['dropoff_placeholder'] ?? 'straatnaam met huisnummer') }}">
+                                            <button type="button"
+                                                    class="booking-route-clear-btn"
+                                                    data-route-address-clear="dropoff"
+                                                    aria-label="Bestemming wissen"
+                                                    tabindex="-1">
+                                                <svg viewBox="0 0 24 24" aria-hidden="true" fill="none">
+                                                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"></circle>
+                                                    <path d="M9 9l6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                                                    <path d="M15 9l-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"></path>
+                                                </svg>
+                                            </button>
                                         </div>
                                         <p class="hidden mt-1.5 text-sm font-medium text-red-600 dark:text-red-300 w-full" data-booking-field-error="dropoff_address" role="alert"></p>
                                     </div>
@@ -2588,13 +2612,73 @@ body.booking-modal-open {
     border-color: rgba(148, 163, 184, 0.45) !important;
 }
 
-[data-nexataxi-booking-module] .booking-route-fields input.booking-route-input-short--with-locate {
+[data-nexataxi-booking-module] .booking-route-fields input.booking-route-input-short--with-clear {
     padding-right: 3rem !important;
+}
+
+[data-nexataxi-booking-module] .booking-route-fields input.booking-route-input-short--with-locate {
+    padding-right: 5.25rem !important;
 }
 
 [data-nexataxi-booking-module] [data-route-icon-align-target] {
     position: relative;
     isolation: isolate;
+}
+
+[data-nexataxi-booking-module] .booking-route-clear-btn {
+    position: absolute;
+    right: 0.5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 5;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+}
+
+[data-nexataxi-booking-module] .booking-route-clear-btn svg {
+    width: 1.15rem;
+    height: 1.15rem;
+    display: block;
+}
+
+[data-nexataxi-booking-module] .booking-route-clear-btn:hover,
+[data-nexataxi-booking-module] .booking-route-clear-btn:focus-visible {
+    color: #0f172a;
+    background: rgba(148, 163, 184, 0.18);
+    outline: none;
+}
+
+[data-nexataxi-booking-module] [data-route-icon-align-target].has-address-value .booking-route-clear-btn {
+    display: inline-flex;
+}
+
+[data-nexataxi-booking-module] [data-route-icon-align-target]:has([data-pickup-locate-btn]) .booking-route-clear-btn {
+    right: 2.75rem;
+}
+
+[data-nexataxi-booking-module] .dark .booking-route-clear-btn,
+.dark [data-nexataxi-booking-module] .booking-route-clear-btn {
+    color: #94a3b8;
+}
+
+[data-nexataxi-booking-module] .dark .booking-route-clear-btn:hover,
+[data-nexataxi-booking-module] .dark .booking-route-clear-btn:focus-visible,
+.dark [data-nexataxi-booking-module] .booking-route-clear-btn:hover,
+.dark [data-nexataxi-booking-module] .booking-route-clear-btn:focus-visible {
+    color: #e2e8f0;
+    background: rgba(148, 163, 184, 0.16);
 }
 
 [data-nexataxi-booking-module] .booking-route-locate-btn {
@@ -4661,8 +4745,14 @@ section#boek-rit[data-nexataxi-booking-module],
         state.dropoff_lat = null;
         state.dropoff_lng = null;
         state.dropoff_place_id = null;
+        state.dropoff_place_name = null;
         var input = root.querySelector('[data-field="dropoff_address"]');
-        if (input) input.value = '';
+        if (input) {
+            input.value = '';
+            input.classList.remove('is-selected');
+            var wrap = input.closest('[data-route-icon-align-target]');
+            if (wrap) wrap.classList.remove('has-address-value');
+        }
         clearFieldErrorFor('dropoff_address');
         syncRouteFieldLabels();
     }
@@ -5818,6 +5908,12 @@ section#boek-rit[data-nexataxi-booking-module],
         syncDateTimePlaceholder();
         syncBaggageChoiceFromUi();
         syncPickupDatetimeFutureValidation();
+        root.querySelectorAll('[data-field="pickup_address"], [data-field="dropoff_address"]').forEach(function(routeInput) {
+            var hasValue = String(routeInput.value || '').trim() !== '';
+            routeInput.classList.toggle('is-selected', hasValue);
+            var wrap = routeInput.closest('[data-route-icon-align-target]');
+            if (wrap) wrap.classList.toggle('has-address-value', hasValue);
+        });
         if (root._bindAllRouteAddressInputs) root._bindAllRouteAddressInputs();
         setupStopoverAutocompletes();
     }
@@ -6397,8 +6493,7 @@ section#boek-rit[data-nexataxi-booking-module],
     function renderOffers() {
         var list = root.querySelector('[data-offers-list]');
         var empty = root.querySelector('[data-offers-empty]');
-        var upgradeNotice = root.querySelector('[data-baggage-van-upgrade-notice]');
-        if (upgradeNotice) {
+        root.querySelectorAll('[data-baggage-van-upgrade-notice]').forEach(function(upgradeNotice) {
             if (state.baggage_van_upgrade) {
                 upgradeNotice.textContent = baggageVanUpgradeMessage;
                 upgradeNotice.classList.remove('hidden');
@@ -6406,7 +6501,7 @@ section#boek-rit[data-nexataxi-booking-module],
                 upgradeNotice.textContent = '';
                 upgradeNotice.classList.add('hidden');
             }
-        }
+        });
         if (!list) return;
         list.innerHTML = '';
         var visibleOffers = offersForDisplayMode();
@@ -7240,8 +7335,8 @@ section#boek-rit[data-nexataxi-booking-module],
         if (showVehicle && selected) {
             title = selected.title || selected.vehicle_name || 'Voertuig';
             if (personMode || String(selected.id || '').indexOf('person_range_') === 0) {
-                note = '';
-                imageUrl = '';
+                note = state.baggage_van_upgrade ? baggageVanUpgradeMessage : '';
+                imageUrl = placeholderUrlForPersonRange(selected.person_range || state.person_range);
             } else {
                 imageUrl = resolveSelectedOfferImageUrl(selected);
             }
@@ -7249,8 +7344,8 @@ section#boek-rit[data-nexataxi-booking-module],
             title = (estimateOffer && estimateOffer.title)
                 ? String(estimateOffer.title)
                 : ((state.person_range || (passengers <= 4 ? '1-4' : '5-8')) + ' personen');
-            note = '';
-            imageUrl = '';
+            note = state.baggage_van_upgrade ? baggageVanUpgradeMessage : '';
+            imageUrl = placeholderUrlForPersonRange(estimateOffer && estimateOffer.person_range ? estimateOffer.person_range : state.person_range);
         }
 
         cards.forEach(function(card) {
@@ -7331,7 +7426,7 @@ section#boek-rit[data-nexataxi-booking-module],
             var img = card.querySelector('[data-floating-summary-image]');
             var imgBadge = card.querySelector('[data-floating-summary-placeholder-badge]');
             if (imgWrap && img) {
-                if (showVehicle && imageUrl) {
+                if (imageUrl && (showVehicle || (personMode && hasCompleteRoute))) {
                     var floatingIsPlaceholder = isBookingVehiclePlaceholderUrl(imageUrl);
                     img.src = imageUrl;
                     img.alt = floatingIsPlaceholder ? @json(__('Geen foto')) : (title || 'Voertuig');
@@ -9955,11 +10050,54 @@ section#boek-rit[data-nexataxi-booking-module],
 
         function updateRouteInputVisualState(input) {
             if (!input) return;
-            if (String(input.value || '').trim() !== '') {
+            var hasValue = String(input.value || '').trim() !== '';
+            if (hasValue) {
                 input.classList.add('is-selected');
             } else {
                 input.classList.remove('is-selected');
             }
+            var wrap = input.closest('[data-route-icon-align-target]');
+            if (wrap) {
+                wrap.classList.toggle('has-address-value', hasValue);
+            }
+        }
+
+        function clearRouteAddressInput(input) {
+            if (!input) return;
+            var key = getInputKey(input);
+            var field = input.getAttribute('data-field');
+            input.value = '';
+            clearAddressMetaForInput(input);
+            updateRouteInputVisualState(input);
+            if (field) clearFieldErrorFor(field);
+            if (key === 'pickup') clearFieldHintFor('pickup_address');
+            hideSuggestionPanel(key);
+            lastSuggestionsByKey[key] = [];
+            syncStateFromFields();
+            syncRouteFieldLabels();
+            state.summary_route_polyline = '';
+            liveRouteCalcLastSignature = '';
+            liveRouteMapRenderSignature = '';
+            snapshotRouteAddressInputs();
+            clearBookedRouteQuote();
+            input.focus();
+        }
+
+        function bindRouteAddressClearButtons() {
+            root.querySelectorAll('[data-route-address-clear]').forEach(function(btn) {
+                if (btn.getAttribute('data-clear-bound') === '1') return;
+                btn.addEventListener('mousedown', function(event) {
+                    event.preventDefault();
+                });
+                btn.addEventListener('click', function(event) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    var which = btn.getAttribute('data-route-address-clear');
+                    var field = which === 'pickup' ? 'pickup_address' : 'dropoff_address';
+                    clearRouteAddressInput(root.querySelector('[data-field="' + field + '"]'));
+                });
+                btn.setAttribute('data-clear-bound', '1');
+            });
         }
 
         function ensureDataList(input, key) {
@@ -10946,7 +11084,9 @@ section#boek-rit[data-nexataxi-booking-module],
             root.querySelectorAll('[data-stopover-input]').forEach(bindOneAddressInput);
         }
         bindAllRouteAddressInputs();
+        bindRouteAddressClearButtons();
         root._bindAllRouteAddressInputs = bindAllRouteAddressInputs;
+        root._clearRouteAddressInput = clearRouteAddressInput;
         var pickupLocateBtn = root.querySelector('[data-pickup-locate-btn]');
         if (pickupLocateBtn && !navigator.geolocation) {
             pickupLocateBtn.classList.add('hidden');
@@ -11217,6 +11357,13 @@ section#boek-rit[data-nexataxi-booking-module],
                 liveRouteCalcLastSignature = '';
                 liveRouteMapRenderSignature = '';
                 snapshotRouteAddressInputs();
+                [pickupInput, dropoffInput].forEach(function(routeInput) {
+                    if (!routeInput) return;
+                    var hasValue = String(routeInput.value || '').trim() !== '';
+                    routeInput.classList.toggle('is-selected', hasValue);
+                    var wrap = routeInput.closest('[data-route-icon-align-target]');
+                    if (wrap) wrap.classList.toggle('has-address-value', hasValue);
+                });
                 if (bookingSplitMapV2) {
                     ensureLiveMapRouteReady();
                 } else if (window.__nexataxiBookingRouteCalc) {

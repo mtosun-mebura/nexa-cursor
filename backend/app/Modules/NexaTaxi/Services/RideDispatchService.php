@@ -84,6 +84,7 @@ class RideDispatchService
             fn (int $driverId) => ! in_array($driverId, $exclude, true)
         ));
         $driverIds = $this->driverIdsForPassengerCapacity($conn, $companyId, $ride, $driverIds);
+        $driverIds = $this->driverIdsForServiceClass($conn, $companyId, $ride, $driverIds);
 
         if ($driverIds === []) {
             if ($enforcePickupRadius) {
@@ -107,7 +108,9 @@ class RideDispatchService
             }
 
             $now = now();
-            $expires = $now->copy()->addSeconds($ttl);
+            $expires = $now->copy()->addSeconds(
+                app(TaxiRideAuction::class)->offerTtlSeconds($locked) ?? $ttl
+            );
             $wave = 1;
 
             foreach ($driverIds as $driverId) {
@@ -415,7 +418,10 @@ class RideDispatchService
                 $pickupLng,
                 $maxKm,
             );
-            $expires = $now->copy()->addSeconds($ttl);
+            $driverIds = $this->driverIdsForServiceClass($conn, $companyId, $ride, $driverIds);
+            $expires = $now->copy()->addSeconds(
+                app(TaxiRideAuction::class)->offerTtlSeconds($ride) ?? $ttl
+            );
 
             foreach ($driverIds as $driverId) {
                 if ($this->driverDeclinedRide($conn, (int) $ride->id, $driverId)) {
@@ -477,7 +483,6 @@ class RideDispatchService
         $ttl = $this->dispatchSettings->offerTtlSeconds($companyId);
         $pickupCutoff = $this->dispatchSettings->pickupQueueCutoffAt($companyId);
         $now = now();
-        $expires = $now->copy()->addSeconds($ttl);
 
         // Eerst binnen het venster; daarna ook open zoekritten met verstreken ophaaltijd
         // (klant wacht) — promote heeft pickup_at al opgeschoven waar mogelijk.
@@ -503,7 +508,8 @@ class RideDispatchService
                 continue;
             }
 
-            if (! $this->driverFitsPassengerCapacity($conn, $companyId, $driverId, $ride)) {
+            if (! $this->driverFitsPassengerCapacity($conn, $companyId, $driverId, $ride)
+                || ! $this->driverFitsServiceClass($conn, $companyId, $driverId, $ride)) {
                 RideDispatchOffer::on($conn)
                     ->where('ride_request_id', $ride->id)
                     ->where('driver_id', $driverId)
@@ -544,7 +550,9 @@ class RideDispatchService
                     'status' => RideDispatchOffer::STATUS_PENDING,
                     'wave' => 1,
                     'offered_at' => $now,
-                    'expires_at' => $expires,
+                    'expires_at' => $now->copy()->addSeconds(
+                        app(TaxiRideAuction::class)->offerTtlSeconds($ride) ?? $ttl
+                    ),
                     'responded_at' => null,
                     'archived_at' => null,
                 ]
@@ -590,7 +598,8 @@ class RideDispatchService
                 }
                 $expo = app(DriverExpoPushService::class);
                 $body = $expo->offerBody($ride);
-                $quoted = $ride->quoted_price ?? $ride->final_price ?? null;
+                $auction = app(TaxiRideAuction::class)->driverAmount($ride);
+                $quoted = $auction ?? $ride->quoted_price ?? $ride->final_price ?? null;
                 $quotedPrice = is_numeric($quoted) ? round((float) $quoted, 2) : null;
                 $pickupAt = $ride->pickup_at?->toIso8601String();
                 foreach ($offers as $offer) {
@@ -1141,5 +1150,47 @@ class RideDispatchService
         $range = Vehicle::on($conn)->whereKey((int) $vehicleId)->value('person_range');
 
         return Vehicle::rangeFitsPassengers((string) $range, (int) ($ride->passengers ?? 1));
+    }
+
+    /**
+     * Alleen chauffeurs met een voertuig in de gekozen aanbiedingscategorie.
+     *
+     * @param  list<int>  $driverIds
+     * @return list<int>
+     */
+    private function driverIdsForServiceClass(string $conn, int $companyId, RideRequest $ride, array $driverIds): array
+    {
+        if ($driverIds === [] || app(TaxiRideAuction::class)->serviceClass($ride) === null) {
+            return $driverIds;
+        }
+
+        return array_values(array_filter(
+            $driverIds,
+            fn (int $driverId) => $this->driverFitsServiceClass($conn, $companyId, $driverId, $ride)
+        ));
+    }
+
+    private function driverFitsServiceClass(string $conn, int $companyId, int $driverId, RideRequest $ride): bool
+    {
+        $auction = app(TaxiRideAuction::class);
+        $class = $auction->serviceClass($ride);
+        if ($class === null) {
+            return true;
+        }
+
+        if (! Schema::connection($conn)->hasTable('driver_availability')
+            || ! Schema::connection($conn)->hasColumn('driver_availability', 'vehicle_id')) {
+            return $class === \App\Modules\NexaTaxi\Support\TaxiServiceClass::STANDARD;
+        }
+
+        $vehicleId = \App\Modules\NexaTaxi\Models\DriverAvailability::on($conn)
+            ->where('company_id', $companyId)
+            ->where('driver_id', $driverId)
+            ->value('vehicle_id');
+        $vehicle = $vehicleId
+            ? Vehicle::on($conn)->find((int) $vehicleId)
+            : null;
+
+        return $auction->vehicleMatches($vehicle, $class);
     }
 }

@@ -141,7 +141,10 @@ import { DriverNotificationsModal } from '../ui/DriverNotificationsModal';
 import { LimitedPhotoPickerModal, loadMediaLibrary, PickedLibraryImage } from '../ui/LimitedPhotoPickerModal';
 import { useAndroidBackHandler } from '../ui/useAndroidBackHandler';
 import { DutchPlateInput } from '../ui/DutchPlateInput';
-import { KeyboardDismissAccessory } from '../ui/KeyboardDismissAccessory';
+import {
+  KeyboardDismissAccessory,
+  numberPadDismissProps,
+} from '../ui/KeyboardDismissAccessory';
 import { formatDutchPlate } from '../dutchPlate';
 import { ImageCropModal } from '../ui/ImageCropModal';
 import { Card, ErrorText, GhostButton, Screen } from '../ui/components';
@@ -772,6 +775,7 @@ export function DriverHomeScreen() {
     id: null as number | null,
     name: '',
     type: 'car',
+    service_class: 'standard',
     license_plate: '',
     person_range: '1-4',
     photoUri: null as string | null,
@@ -3635,6 +3639,7 @@ export function DriverHomeScreen() {
       id: vehicle?.id ?? null,
       name: vehicle?.name || '',
       type: vehicle?.type || 'car',
+      service_class: vehicle?.service_class || 'standard',
       license_plate: formatDutchPlate(vehicle?.license_plate || ''),
       person_range: vehicle?.person_range || '1-4',
       photoUri: null,
@@ -3795,6 +3800,7 @@ export function DriverHomeScreen() {
       const input = {
         name,
         type: vehicleDraft.type,
+        service_class: vehicleDraft.service_class,
         license_plate: plate,
         person_range: vehicleDraft.person_range,
       };
@@ -3884,6 +3890,8 @@ export function DriverHomeScreen() {
                 style={[styles.fleetInput, ibanError ? { borderColor: colors.danger } : null]}
                 editable={!ibanBusy}
                 accessibilityLabel="IBAN"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
               />
               <Text style={styles.profileIbanHint}>{t("Dit is nodig voor de uitbetaling van de ritten.")}</Text>
               {ibanError ? <Text style={styles.reviewsError}>{ibanError}</Text> : null}
@@ -5466,6 +5474,36 @@ export function DriverHomeScreen() {
             );
           })}
         </View>
+        <Text style={styles.fleetFieldLabel}>{t("Categorie")}</Text>
+        <View style={styles.fleetChips}>
+          {[
+            { key: 'standard', label: t('Standaard'), type: 'car', range: '1-4' },
+            { key: 'luxury', label: t('Luxe'), type: 'car', range: '1-4' },
+            { key: 'van', label: t('Busje'), type: 'van', range: '5-8' },
+            { key: 'vip', label: 'VIP', type: 'van', range: '5-8' },
+            { key: 'electric', label: t('Elektrisch'), type: 'car', range: '1-4' },
+            { key: 'wheelchair', label: t('Rolstoeltaxi'), type: 'van', range: '5-8' },
+            { key: 'bus', label: t('Bus'), type: 'bus', range: '9+' },
+          ].map((item) => {
+            const selected = (vehicleDraft.service_class || 'standard') === item.key;
+            return (
+              <Pressable
+                key={item.key}
+                onPress={() =>
+                  setVehicleDraft((current) => ({
+                    ...current,
+                    service_class: item.key,
+                    type: item.type,
+                    person_range: item.range,
+                  }))
+                }
+                style={[styles.fleetChip, selected && { backgroundColor: accentHex(accent), borderColor: accentHex(accent) }]}
+              >
+                <Text style={[styles.fleetChipText, selected && styles.fleetChipTextOn]}>{item.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
         <Text style={styles.fleetFieldLabel}>{t("Kenteken")}</Text>
         <DutchPlateInput
           value={vehicleDraft.license_plate}
@@ -5674,6 +5712,7 @@ export function DriverHomeScreen() {
             caretHidden
             style={styles.pinInputHidden}
             accessibilityLabel={t("Ophaalcode")}
+            {...numberPadDismissProps('number-pad')}
           />
         </Pressable>
         {pinFormError ? <Text style={[styles.noticeBody, { color: colors.danger }]}>{pinFormError}</Text> : null}

@@ -96,39 +96,59 @@
             overflow-x: clip;
         }
         .modern-home-hero--has-image {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 21 / 10;
+            min-height: clamp(14rem, 38vw, 28rem);
+            max-height: min(72vh, 32rem);
             background-color: #07111f;
         }
         .modern-home-hero--has-image .modern-home-hero__media {
-            max-height: min(48vh, 26rem);
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            z-index: 0;
         }
         .modern-home-hero--has-image .modern-home-hero__image {
-            max-height: min(48vh, 26rem);
+            position: absolute;
+            inset: 0;
+            width: 100% !important;
+            height: 100% !important;
+            max-height: none !important;
             object-fit: cover;
-            object-position: center;
+            object-position: center center;
+            transform: none;
+            transition: opacity 0.25s ease;
+        }
+        .modern-home-hero--has-image .modern-home-hero__image--light { opacity: 1; z-index: 1; }
+        .modern-home-hero--has-image .modern-home-hero__image--dark { opacity: 0; z-index: 2; }
+        .dark .modern-home-hero--has-image .modern-home-hero__image--light { opacity: 0; }
+        .dark .modern-home-hero--has-image .modern-home-hero__image--dark { opacity: 1; }
+        .modern-home-hero--has-image .modern-home-hero__caption-overlay {
+            position: relative !important;
+            inset: auto !important;
+            z-index: 10;
+            min-height: inherit;
+            width: 100%;
+            box-sizing: border-box;
+        }
+        @media (max-width: 1023px) {
+            .modern-home-hero--has-image {
+                aspect-ratio: 16 / 9;
+                min-height: clamp(13rem, 42vw, 22rem);
+                max-height: min(58vh, 26rem);
+            }
         }
         @media (max-width: 767px) {
             .modern-home-hero--has-image {
-                --hero-mobile-min-height: min(46dvh, 22rem);
+                --hero-mobile-min-height: clamp(12rem, 56vw, 18rem);
+                aspect-ratio: 4 / 3;
                 min-height: var(--hero-mobile-min-height);
+                max-height: min(52vh, 22rem);
                 background-color: #07111f;
             }
-            .modern-home-hero--has-image .modern-home-hero__media {
-                position: absolute;
-                inset: 0;
-                max-height: none;
-                height: 100%;
-                width: 100%;
-                overflow: hidden;
-            }
             .modern-home-hero--has-image .modern-home-hero__image {
-                position: absolute;
-                inset: 0;
-                width: 100% !important;
-                height: 100% !important;
-                max-height: none !important;
-                min-height: 100%;
-                object-fit: cover;
-                object-position: 20% center;
+                object-position: 62% center;
             }
             .modern-home-hero--has-image .modern-home-hero__caption-overlay {
                 position: relative !important;
@@ -746,15 +766,17 @@
                     @php
                         $portalUrl = $branding['dashboard_link_url'] ?? route('dashboard');
                         $portalLabel = $branding['dashboard_link_label'] ?? 'Mijn Nexa';
+                        $portalIsActive = request()->url() === $portalUrl
+                            || str_contains(request()->fullUrl(), (string) parse_url($portalUrl, PHP_URL_PATH));
                     @endphp
                     @guest
-                    <a href="{{ route('login', ['intended' => $portalUrl]) }}" class="px-4 py-2 rounded-lg text-base font-medium text-white transition-colors shrink-0 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400">{{ $portalLabel }}</a>
+                    <a href="{{ route('login', ['intended' => $portalUrl]) }}" class="text-gray-900 dark:text-gray-100 hover:opacity-90 px-3 py-2 rounded-md text-base font-medium transition-colors shrink-0 {{ $portalIsActive ? 'opacity-100 font-semibold' : '' }}" @if($portalIsActive) style="color: var(--theme-primary);" @endif>{{ $portalLabel }}</a>
                     @else
-                    <a href="{{ $portalUrl }}" class="px-4 py-2 rounded-lg text-base font-medium text-white transition-colors shrink-0 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400">{{ $portalLabel }}</a>
+                    <a href="{{ $portalUrl }}" class="text-gray-900 dark:text-gray-100 hover:opacity-90 px-3 py-2 rounded-md text-base font-medium transition-colors shrink-0 {{ $portalIsActive ? 'opacity-100 font-semibold' : '' }}" @if($portalIsActive) style="color: var(--theme-primary);" @endif>{{ $portalLabel }}</a>
                     @endguest
                     @endif
                 </div>
-                {{-- Smalle viewport: desktop-kolom met Mijn Nexa is verborgen; knop hier tonen zodat hij niet alleen in het dichte hamburgerpaneel zit --}}
+                {{-- Smalle viewport: desktop-kolom met Mijn Nexa is verborgen; tekstlink hier tonen zodat hij niet alleen in het hamburgerpaneel zit --}}
                 <div id="website-hamburger-row" class="hidden items-center gap-1 sm:gap-2 ml-auto flex-shrink-0">
                     @if($boekNavUrl)
                     <a href="{{ $boekNavUrl }}" class="website-nav-book-cta {{ $boekNavActive ? 'is-active' : '' }}" aria-label="Boek een rit">Boek een rit</a>
@@ -763,11 +785,13 @@
                     @php
                         $portalUrlMobile = $branding['dashboard_link_url'] ?? route('dashboard');
                         $portalLabelMobile = $branding['dashboard_link_label'] ?? 'Mijn Nexa';
+                        $portalMobileIsActive = request()->url() === $portalUrlMobile
+                            || str_contains(request()->fullUrl(), (string) parse_url($portalUrlMobile, PHP_URL_PATH));
                     @endphp
                     @guest
-                    <a href="{{ route('login', ['intended' => $portalUrlMobile]) }}" class="px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-lg text-sm sm:text-base font-medium text-white shrink-0 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400">{{ $portalLabelMobile }}</a>
+                    <a href="{{ route('login', ['intended' => $portalUrlMobile]) }}" class="text-gray-900 dark:text-gray-100 hover:opacity-90 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-md text-sm sm:text-base font-medium transition-colors shrink-0 {{ $portalMobileIsActive ? 'opacity-100 font-semibold' : '' }}" @if($portalMobileIsActive) style="color: var(--theme-primary);" @endif>{{ $portalLabelMobile }}</a>
                     @else
-                    <a href="{{ $portalUrlMobile }}" class="px-2.5 py-1.5 sm:px-4 sm:py-2 rounded-lg text-sm sm:text-base font-medium text-white shrink-0 bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400">{{ $portalLabelMobile }}</a>
+                    <a href="{{ $portalUrlMobile }}" class="text-gray-900 dark:text-gray-100 hover:opacity-90 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-md text-sm sm:text-base font-medium transition-colors shrink-0 {{ $portalMobileIsActive ? 'opacity-100 font-semibold' : '' }}" @if($portalMobileIsActive) style="color: var(--theme-primary);" @endif>{{ $portalLabelMobile }}</a>
                     @endguest
                     @endif
                     @if($themeSettings['dark_mode_available'] ?? true)
