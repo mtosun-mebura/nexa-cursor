@@ -560,6 +560,13 @@ class WebsiteBuilderService
             }
         }
 
+        $this->applyNexaTaxiBookingsHeaderLink(
+            $dashboardLinkVisible,
+            $dashboardLinkLabel,
+            $dashboardLinkUrl,
+            $forCompanyId
+        );
+
         $this->applyCompanyLogoFallback($logoUrl, $logoDarkUrl, $forCompanyId);
         $this->applyNexaTaxiMarketingLogo($logoUrl, $logoDarkUrl, $forCompanyId);
         $this->applyCompanyFaviconFallback($faviconUrl, $forCompanyId);
@@ -880,6 +887,25 @@ class WebsiteBuilderService
     }
 
     /**
+     * Merk-site van tenant Nexa Taxi: altijd “Mijn boekingen” rechtsboven → /login (daarna Mijn Taxi).
+     */
+    private function applyNexaTaxiBookingsHeaderLink(
+        bool &$dashboardLinkVisible,
+        string &$dashboardLinkLabel,
+        string &$dashboardLinkUrl,
+        ?int $forCompanyId = null
+    ): void {
+        $companyId = $forCompanyId ?? $this->resolvedPublicTenantCompanyId();
+        if ($companyId === null || $companyId <= 0 || ! $this->isNexaTaxiBrandCompany((int) $companyId)) {
+            return;
+        }
+
+        $dashboardLinkVisible = true;
+        $dashboardLinkLabel = 'Mijn boekingen';
+        $dashboardLinkUrl = url(NexaTaxiWelcomePageService::bookingsLoginUrl());
+    }
+
+    /**
      * Merk-site van tenant Nexa Taxi: officieel logo als er nog geen bedrijfslogo staat.
      */
     private function applyNexaTaxiMarketingLogo(?string &$logoUrl, ?string &$logoDarkUrl, ?int $forCompanyId = null): void
@@ -1060,10 +1086,16 @@ class WebsiteBuilderService
     }
 
     /**
-     * Tenant/company voor favicon in admin, website en PWA (zelfde bron als frontend-branding).
+     * Tenant/company voor favicon op de publieke website/PWA.
+     * Admin (incl. /admin/login) gebruikt altijd het NEXA Suite-/platform-favicon —
+     * nooit de tenant (bijv. Taxi Royaal via selected_tenant of host-resolutie).
      */
     public function faviconCompanyIdForRequestContext(): ?int
     {
+        if ($this->isAdminLikeRequest()) {
+            return null;
+        }
+
         if (app()->bound('resolved_tenant_id')) {
             $resolvedTenantId = (int) app('resolved_tenant_id');
             if ($resolvedTenantId > 0) {
@@ -1087,12 +1119,8 @@ class WebsiteBuilderService
             }
         }
 
-        if (! app()->runningInConsole() && request()) {
-            $st = session('selected_tenant');
-            if ($st !== null && $st !== '' && is_numeric($st)) {
-                return (int) $st;
-            }
-        }
+        // Geen selected_tenant voor gasten: die sessie blijft na logout hangen en
+        // zou /favicon.ico + login anders een tenant-icoon (bijv. Taxi Royaal) geven.
 
         return null;
     }

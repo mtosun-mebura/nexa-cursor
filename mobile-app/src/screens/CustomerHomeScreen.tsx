@@ -46,6 +46,7 @@ import {
   waitLive,
   type RideChatMessageDto,
 } from '../api/customer';
+import { RideOfferPicker } from '../ui/RideOfferPicker';
 import { RideContactActions } from '../customer/bookingRedesign/RideContactActions';
 import {
   RideChatModal,
@@ -75,6 +76,10 @@ import {
   nexaSurfaceText,
 } from '../customer/bookingRedesign/theme';
 import {
+  exactHeroPlan,
+  exactModeAsset,
+} from '../customer/bookingRedesign/exactAssets';
+import {
   notifyNewRideChat,
   notifyNewRideStatusUpdates,
 } from '../customer/rideStatusNotifications';
@@ -90,6 +95,7 @@ import {
   fetchDrivingRoute,
   followNearestPickupDate,
   formatEuroNl,
+  formatPickupAtLabel,
   formatPickupAtPayload,
   isPickupAtInPast,
   GeoPoint,
@@ -98,6 +104,7 @@ import {
   peekLastKnownCoords,
   resolveCurrentPickup,
   searchAddresses,
+  mapCalloutLines,
   visiblePlaceName,
 } from '../geo/route';
 import {
@@ -163,6 +170,7 @@ import {
 } from '../demo/taxiSimulation';
 import { PickupAtField } from '../ui/PickupAtPicker';
 import { DutchPlateBadge } from '../ui/DutchPlateInput';
+import { numberPadDismissProps } from '../ui/KeyboardDismissAccessory';
 import { getApiBaseUrl, resolveApiBaseUrl, ColorPalette } from '../config';
 import { useI18n, t, dateLocale } from '../i18n';
 import { ThemePreference, useTheme } from '../theme/ThemeContext';
@@ -207,7 +215,15 @@ const THEME_OPTIONS: { key: ThemePreference; label: string; hint: string }[] = [
   { key: 'dark', label: t("Donker"), hint: t("Altijd donkere weergave") },
 ];
 
-type BaggageKey = 'large' | 'small' | 'hand' | 'wheelchair' | 'pets';
+type BaggageKey =
+  | 'large'
+  | 'small'
+  | 'hand'
+  | 'wheelchair'
+  | 'winter'
+  | 'golf'
+  | 'stroller'
+  | 'pets';
 
 const BAGGAGE_ROWS: {
   key: BaggageKey;
@@ -219,9 +235,139 @@ const BAGGAGE_ROWS: {
   { key: 'large', label: t("Grote ruimbagage"), hint: '85×55×35 cm', max: 6 },
   { key: 'small', label: t("Kleine ruimbagage"), hint: '55×45×25 cm', max: 6 },
   { key: 'hand', label: t("Handbagage"), hint: t("Handtas, rugzak, etc."), max: 6 },
-  { key: 'wheelchair', label: t("Opvouwbare rolstoel"), hint: t("Speciale bagage"), special: true, max: 2 },
+  { key: 'wheelchair', label: t("Opvouwbare rolstoel"), hint: t("Opgevouwen"), special: true, max: 4 },
+  { key: 'winter', label: t("Wintersport"), hint: t("Ski’s of snowboard"), special: true, max: 4 },
+  { key: 'golf', label: t("Golftas"), hint: t("Één tas"), special: true, max: 4 },
+  { key: 'stroller', label: t("Kinderwagen"), hint: t("Opgevouwen"), special: true, max: 4 },
   { key: 'pets', label: t("Huisdieren"), hint: t("Optioneel"), special: true, max: 2 },
 ];
+
+type BaggageFitBlock = { id?: string; items: { key: string; qty: number }[] };
+
+/** Zelfde standaard als de algemene bagage-instelling in de backend. */
+const DEFAULT_BAGGAGE_FIT_BLOCKS: BaggageFitBlock[] = [
+  { id: 'fit-large-2', items: [{ key: 'large', qty: 2 }] },
+  { id: 'fit-small-4', items: [{ key: 'small', qty: 4 }] },
+  { id: 'fit-large-1-small-2', items: [{ key: 'large', qty: 1 }, { key: 'small', qty: 2 }] },
+  { id: 'fit-wheelchair-large', items: [{ key: 'wheelchair', qty: 1 }, { key: 'large', qty: 1 }] },
+  { id: 'fit-wheelchair-2', items: [{ key: 'wheelchair', qty: 2 }] },
+  { id: 'fit-wheelchair-small', items: [{ key: 'wheelchair', qty: 1 }, { key: 'small', qty: 2 }] },
+  { id: 'fit-golf-large', items: [{ key: 'golf', qty: 1 }, { key: 'large', qty: 1 }] },
+  { id: 'fit-golf-2', items: [{ key: 'golf', qty: 2 }] },
+  { id: 'fit-golf-small', items: [{ key: 'golf', qty: 1 }, { key: 'small', qty: 2 }] },
+  { id: 'fit-stroller-large', items: [{ key: 'stroller', qty: 1 }, { key: 'large', qty: 1 }] },
+  { id: 'fit-stroller-2', items: [{ key: 'stroller', qty: 2 }] },
+  { id: 'fit-stroller-small', items: [{ key: 'stroller', qty: 1 }, { key: 'small', qty: 2 }] },
+  { id: 'fit-winter-1', items: [{ key: 'winter', qty: 1 }] },
+  { id: 'fit-wheelchair-golf', items: [{ key: 'wheelchair', qty: 1 }, { key: 'golf', qty: 1 }] },
+  { id: 'fit-wheelchair-stroller', items: [{ key: 'wheelchair', qty: 1 }, { key: 'stroller', qty: 1 }] },
+  { id: 'fit-golf-stroller', items: [{ key: 'golf', qty: 1 }, { key: 'stroller', qty: 1 }] },
+];
+
+const EMPTY_BAGGAGE: Record<BaggageKey, number> = {
+  large: 0,
+  small: 0,
+  hand: 0,
+  wheelchair: 0,
+  winter: 0,
+  golf: 0,
+  stroller: 0,
+  pets: 0,
+};
+
+const BAGGAGE_ICONS: Record<BaggageKey, React.ComponentProps<typeof Ionicons>['name']> = {
+  large: 'briefcase',
+  small: 'bag-handle',
+  hand: 'bag',
+  wheelchair: 'accessibility',
+  winter: 'snow',
+  golf: 'golf',
+  stroller: 'body',
+  pets: 'paw',
+};
+
+const VEHICLE_ADJUSTED_NOTICE =
+  'Het voertuig is aangepast naar een grotere taxi. De prijs is hierdoor gewijzigd.';
+const VEHICLE_ADJUSTED_ONLY = 'Het voertuig is aangepast naar een grotere taxi.';
+const VEHICLE_PRICE_CHANGED = 'De prijs is hierdoor gewijzigd.';
+
+function baggageFitsInCar(
+  counts: Record<BaggageKey, number>,
+  blocks: BaggageFitBlock[]
+): boolean {
+  const listed = new Set<string>();
+  for (const block of blocks) {
+    for (const item of block.items || []) listed.add(item.key);
+  }
+  const active: { key: BaggageKey; qty: number }[] = [];
+  for (const row of BAGGAGE_ROWS) {
+    const qty = counts[row.key] || 0;
+    if (qty <= 0) continue;
+    if ((row.key === 'hand' || row.key === 'pets') && !listed.has(row.key)) continue;
+    active.push({ key: row.key, qty });
+  }
+  if (active.length === 0) return true;
+  return blocks.some((block) => {
+    const allowed: Record<string, number> = {};
+    for (const item of block.items || []) allowed[item.key] = Number(item.qty) || 0;
+    return active.every((item) => item.qty <= (allowed[item.key] || 0));
+  });
+}
+
+function baggageLimitRow(
+  counts: Record<BaggageKey, number>,
+  blocks: BaggageFitBlock[]
+): BaggageKey | null {
+  const partial: Record<BaggageKey, number> = { ...EMPTY_BAGGAGE };
+  let crossed: BaggageKey | null = null;
+  for (const row of BAGGAGE_ROWS) {
+    const qty = counts[row.key] || 0;
+    if (qty <= 0) continue;
+    const before = { ...partial };
+    partial[row.key] = qty;
+    if (
+      crossed == null &&
+      baggageFitsInCar(before, blocks) &&
+      !baggageFitsInCar(partial, blocks)
+    ) {
+      crossed = row.key;
+    }
+  }
+  return crossed;
+}
+
+function BookSectionHeading({
+  icon,
+  title,
+  color,
+}: {
+  icon: React.ComponentProps<typeof Ionicons>['name'];
+  title: string;
+  color: string;
+}) {
+  return (
+    <View style={bookHeadingStyles.row}>
+      <Ionicons name={icon} size={20} color="#FF8A00" />
+      <Text style={[bookHeadingStyles.title, { color }]}>{title}</Text>
+    </View>
+  );
+}
+
+const bookHeadingStyles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  title: {
+    flexShrink: 1,
+    fontSize: 15,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+});
 
 function bearingDegrees(
   from: { lat: number; lng: number },
@@ -235,8 +381,13 @@ function bearingDegrees(
   return (Math.atan2(y, x) * 180) / Math.PI;
 }
 
-/** Fel neonblauw routepad (geen soft glow-laag). */
-const NEON_ROUTE = '#00D4FF';
+/** Routelijn: neon in dark, donkerder blauw in light (leesbaar op lichte kaart). */
+const NEON_ROUTE_DARK = '#00D4FF';
+const NEON_ROUTE_LIGHT = '#1565C0';
+
+function mapRouteStroke(scheme: 'light' | 'dark'): string {
+  return scheme === 'light' ? NEON_ROUTE_LIGHT : NEON_ROUTE_DARK;
+}
 
 /**
  * Oude top-down gele taxi (neus = boven). Draait betrouwbaar 0/90/180/270°.
@@ -390,11 +541,13 @@ function CustomerTaxiMarker({
 function MapPlaceCallout({
   label,
   address,
+  city,
   tone,
   icon,
 }: {
   label: string;
   address: string;
+  city?: string;
   tone: 'blue' | 'orange';
   icon: keyof typeof Ionicons.glyphMap;
 }) {
@@ -405,29 +558,45 @@ function MapPlaceCallout({
       <View
         style={{
           maxWidth: 200,
-          borderRadius: 12,
+          minWidth: 112,
+          borderRadius: 10,
           borderWidth: 1.5,
           borderColor: border,
-          backgroundColor: 'rgba(6, 19, 41, 0.92)',
-          paddingHorizontal: 10,
-          paddingVertical: 8,
+          backgroundColor: 'rgba(6, 19, 41, 0.96)',
+          paddingHorizontal: 8,
+          paddingVertical: 6,
           flexDirection: 'row',
           alignItems: 'center',
-          gap: 8,
+          gap: 6,
           shadowColor: glow,
-          shadowOpacity: 0.65,
-          shadowRadius: 8,
-          shadowOffset: { width: 0, height: 0 },
+          shadowOpacity: 0.45,
+          shadowRadius: 6,
+          shadowOffset: { width: 0, height: 1 },
+          elevation: 5,
         }}
       >
-        <Ionicons name={icon} size={16} color={border} />
+        <Ionicons name={icon} size={14} color={border} />
         <View style={{ flexShrink: 1, minWidth: 0 }}>
-          <Text style={{ color: '#B7C7DF', fontSize: 10, fontWeight: '700' }} numberOfLines={1}>
+          <Text
+            style={{ color: '#D6E4F7', fontSize: 10, fontWeight: '800', letterSpacing: 0.15 }}
+            numberOfLines={1}
+          >
             {label}
           </Text>
-          <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '700' }} numberOfLines={2}>
+          <Text
+            style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700', lineHeight: 14, marginTop: 1 }}
+            numberOfLines={1}
+          >
             {address}
           </Text>
+          {city ? (
+            <Text
+              style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700', lineHeight: 14 }}
+              numberOfLines={1}
+            >
+              {city}
+            </Text>
+          ) : null}
         </View>
       </View>
       <View
@@ -435,9 +604,9 @@ function MapPlaceCallout({
           width: 0,
           height: 0,
           marginTop: -1,
-          borderLeftWidth: 7,
-          borderRightWidth: 7,
-          borderTopWidth: 8,
+          borderLeftWidth: 6,
+          borderRightWidth: 6,
+          borderTopWidth: 7,
           borderLeftColor: 'transparent',
           borderRightColor: 'transparent',
           borderTopColor: border,
@@ -445,32 +614,37 @@ function MapPlaceCallout({
       />
       <View
         style={{
-          width: 18,
-          height: 18,
-          borderRadius: 9,
-          borderWidth: 3,
+          width: 14,
+          height: 14,
+          borderRadius: 7,
+          borderWidth: 2.5,
           borderColor: border,
           backgroundColor: tone === 'blue' ? '#0A1628' : 'rgba(255,137,0,0.25)',
           alignItems: 'center',
           justifyContent: 'center',
-          marginTop: 2,
+          marginTop: 1,
           shadowColor: glow,
-          shadowOpacity: 0.8,
-          shadowRadius: 6,
+          shadowOpacity: 0.7,
+          shadowRadius: 4,
           shadowOffset: { width: 0, height: 0 },
         }}
       >
         <View
           style={{
-            width: 6,
-            height: 6,
-            borderRadius: 3,
+            width: 4,
+            height: 4,
+            borderRadius: 2,
             backgroundColor: '#FFFFFF',
           }}
         />
       </View>
     </View>
   );
+}
+
+function calloutAddress(placeName: string | null | undefined, address: string | null | undefined, fallback: string) {
+  const lines = mapCalloutLines(placeName, address);
+  return { address: lines.line || fallback, city: lines.city };
 }
 
 const arrivalLine = { alignSelf: 'stretch' as const, width: '100%' as const };
@@ -824,11 +998,10 @@ function DriverComingText({
   );
 }
 
-const ROUTE_FIT_PADDING = { top: 56, right: 56, bottom: 56, left: 56 };
-/** Extra top-ruimte zodat ophaal-/bestemmingsballonnen niet worden afgekapt. */
-/** Ruime L/R: ballonnen (~200px) mogen niet tegen de kaartrand knippen. */
-/** Genoeg ruimte voor ballonnen, zonder de route te ver weg te zoomen. */
-const TRIP_ROUTE_FIT_PADDING = { top: 130, right: 120, bottom: 72, left: 120 };
+/** Ruimte voor de vakken, zonder de route tot een stip uit te zoomen. */
+const BOOK_ROUTE_FIT_PADDING = { top: 96, right: 88, bottom: 78, left: 88 };
+const ROUTE_FIT_PADDING = BOOK_ROUTE_FIT_PADDING;
+const TRIP_ROUTE_FIT_PADDING = { top: 150, right: 110, bottom: 80, left: 110 };
 
 function fitMapToPoints(
   map: MapView | null,
@@ -920,8 +1093,9 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   const { height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { colors, colorScheme, preference, setPreference } = useTheme();
-  useI18n();
+  const { locale } = useI18n();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const routeStroke = mapRouteStroke(colorScheme);
   /** Sticky header-bg: 0 = hero doorzichtig, 1 = solide vlak achter logo/icons. */
   const [bookChromeOpacity, setBookChromeOpacity] = useState(0);
   const bookChromeOpacityRef = useRef(0);
@@ -1035,28 +1209,28 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   } | null>(null);
 
   const [passengers, setPassengers] = useState('1');
-  const [baggage, setBaggage] = useState<Record<BaggageKey, number>>({
-    large: 0,
-    small: 0,
-    hand: 0,
-    wheelchair: 0,
-    pets: 0,
-  });
+  const [baggage, setBaggage] = useState<Record<BaggageKey, number>>({ ...EMPTY_BAGGAGE });
+  const [takeBaggage, setTakeBaggage] = useState(false);
+  const [takeNote, setTakeNote] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [remarks, setRemarks] = useState('');
   const [pickupAt, setPickupAt] = useState(() => defaultPickupDate(10));
+  const [pickupTiming, setPickupTiming] = useState<'now' | 'later'>('now');
+  const pickupTimingRef = useRef<'now' | 'later'>('now');
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<
     'pickup' | 'dropoff' | 'pickupAt' | 'firstName' | 'lastName' | 'phone' | 'email' | 'offer' | 'dispatch',
     string
   >>>({});
 
-  // Houd ophaaltijd bij de dichtstbijzijnde boekbare slot als het scherm open blijft.
+  // Houd "Nu" bij de dichtstbijzijnde boekbare slot. Een gekozen moment blijft staan.
   useEffect(() => {
     const bump = () => {
-      setPickupAt((prev) => followNearestPickupDate(prev, 10));
+      setPickupAt((prev) =>
+        pickupTimingRef.current === 'later' ? prev : followNearestPickupDate(prev, 10)
+      );
       setFieldErrors((e) => (e.pickupAt ? { ...e, pickupAt: undefined } : e));
     };
     bump();
@@ -1071,6 +1245,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   }, []);
 
   const [quote, setQuote] = useState<QuoteResponse | null>(null);
+  const [pickedOfferId, setPickedOfferId] = useState<string | null>(null);
   const [nearbyTaxis, setNearbyTaxis] = useState<NearbyTaxi[]>([]);
   const demo = useDemo();
   const demoActive = demo.active;
@@ -1103,10 +1278,20 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   const profileSavedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapSectionY = useRef(0);
   const pickupAtSectionY = useRef(0);
+  const offerSectionY = useRef(0);
+  const passengersSectionY = useRef(0);
+  const baggageSectionY = useRef(0);
+  const remarksSectionY = useRef(0);
   const [bookMountKey, setBookMountKey] = useState(0);
 
   dropoffRef.current = dropoff;
-  const offer: QuoteOffer | null = quote?.offers?.[0] || null;
+  const serviceOffers = (quote?.offers ?? []).filter((item) => !!item.service_class);
+  const offer: QuoteOffer | null =
+    serviceOffers.length === 0
+      ? quote?.offers?.[0] ?? null
+      : (pickedOfferId ? serviceOffers.find((item) => item.id === pickedOfferId) : null) ||
+        serviceOffers.find((item) => item.service_class === 'standard') ||
+        serviceOffers[0];
   const activeTaxiLoc = useMemo(() => {
     if (!live || !trackToken || !isActiveRidePhase(live.phase)) return null;
     const loc = live.vehicle_location;
@@ -1180,16 +1365,20 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   const marketplaceBlocksDispatch =
     quote?.marketplace?.taxi_available === false ||
     !!quote?.payment?.deferred_until_taxi;
-  const canDispatch = freeNearby > 0 && !marketplaceBlocksDispatch;
-  const showNoTaxiWarn = !!(pickup && dropoff && !canDispatch);
+  // Zelfde aantal op Rit & prijs én in de samenvatting: een taxi op de kaart
+  // telt alleen mee als de rit ook echt uitgezet kan worden.
+  const bookingTaxiCount = marketplaceBlocksDispatch ? 0 : freeNearby;
+  const canDispatch = bookingTaxiCount > 0;
+  const showNoTaxiWarn = !!(pickup && dropoff && bookingTaxiCount === 0);
 
   // Chauffeur heeft "ophalen" geklikt (customer_event en_route, status nog accepted).
   const followTaxiMode = !!(driverComing && activeTaxiLoc);
   const followTaxiModeRef = useRef(followTaxiMode);
   followTaxiModeRef.current = followTaxiMode;
 
+  // Route-fit zonder taxi: totale rit in beeld. Taxi alleen centreren bij ophalen (followTaxiMode).
   const tripFitPointsRef = useRef<LatLng[]>([]);
-  tripFitPointsRef.current = tripRoutePoints(live, tripRoute, activeTaxiLoc);
+  tripFitPointsRef.current = tripRoutePoints(live, tripRoute, null);
 
   const pauseFollow = useCallback(() => {
     if (Date.now() < ignoreMapGestureUntil.current) return;
@@ -1261,6 +1450,29 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     }
   }, [cancelBookLocationReturn]);
 
+  const restoreBookMapFocus = useCallback(() => {
+    if (routeCoords.length > 1 && pickup && dropoff) {
+      holdBookMapForProgrammaticMove();
+      fitMapToPoints(
+        mapRef.current,
+        [
+          ...routeCoords,
+          { latitude: pickup.lat, longitude: pickup.lng },
+          { latitude: dropoff.lat, longitude: dropoff.lng },
+        ],
+        BOOK_ROUTE_FIT_PADDING
+      );
+      return;
+    }
+    void moveBookMapToCurrentLocation();
+  }, [
+    routeCoords,
+    pickup,
+    dropoff,
+    holdBookMapForProgrammaticMove,
+    moveBookMapToCurrentLocation,
+  ]);
+
   const scheduleBookLocationReturn = useCallback(() => {
     if (Date.now() < ignoreBookGestureUntil.current) return;
     if (bookUserMoving.current || bookFingerDown.current) return;
@@ -1275,9 +1487,10 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       }
       bookFingerDown.current = false;
       bookUserMoving.current = false;
-      void moveBookMapToCurrentLocation();
+      // Met route: terug naar totale route (niet GPS/auto). Zonder route: huidige locatie.
+      restoreBookMapFocus();
     }, 3000);
-  }, [cancelBookLocationReturn, moveBookMapToCurrentLocation]);
+  }, [cancelBookLocationReturn, restoreBookMapFocus]);
 
   const noteBookMapGesture = useCallback(() => {
     if (Date.now() < ignoreBookGestureUntil.current) return;
@@ -1393,7 +1606,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       if (tripFitted.current) return;
       const map = tripMapRef.current;
       if (!map) return;
-      const points = tripRoutePoints(live, tripRoute, activeTaxiLoc);
+      const points = tripRoutePoints(live, tripRoute, null);
       if (points.length === 0) return;
       tripFitted.current = true;
       ignoreMapGestureUntil.current = Date.now() + 1200;
@@ -1467,10 +1680,17 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   useEffect(() => {
     if (routeCoords.length > 1 && mapRef.current) {
       holdBookMapForProgrammaticMove();
-      mapRef.current.fitToCoordinates(routeCoords, {
-        edgePadding: { top: 40, right: 40, bottom: 40, left: 40 },
-        animated: true,
-      });
+      mapRef.current.fitToCoordinates(
+        [
+          ...routeCoords,
+          ...(pickup ? [{ latitude: pickup.lat, longitude: pickup.lng }] : []),
+          ...(dropoff ? [{ latitude: dropoff.lat, longitude: dropoff.lng }] : []),
+        ],
+        {
+          edgePadding: BOOK_ROUTE_FIT_PADDING,
+          animated: true,
+        }
+      );
     }
   }, [routeCoords]);
 
@@ -1563,8 +1783,17 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       setLocationError(null);
       try {
         const point = await resolveCurrentPickup();
-        setPickup(point);
-        setPickupQuery(point.address);
+        const streetLabel = bookingAddressLine(point.address) || point.address;
+        const placeName =
+          visiblePlaceName(point.placeName, streetLabel) ||
+          visiblePlaceName(point.placeName, point.address) ||
+          null;
+        setPickup({
+          ...point,
+          address: streetLabel,
+          placeName: placeName || null,
+        });
+        setPickupQuery(streetLabel);
         setPickupSuggestions([]);
         if (opts?.focusDropoff) {
           focusDropoffField();
@@ -1712,8 +1941,10 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       );
       return;
     }
+    // Volledige route-fit volgt de routeCoords-effect; hier alleen als er nog geen polyline is.
+    if (routeCoords.length > 1) return;
     map.fitToCoordinates(coords, {
-      edgePadding: { top: 48, right: 48, bottom: 48, left: 48 },
+      edgePadding: BOOK_ROUTE_FIT_PADDING,
       animated: true,
     });
   }, [
@@ -1723,6 +1954,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     dropoff?.lng,
     fleetOrigin.lat,
     fleetOrigin.lng,
+    routeCoords.length,
   ]);
 
   function zoomMap(delta: number) {
@@ -1803,9 +2035,10 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     setFollowTaxi(false);
     if (followTimer.current) clearTimeout(followTimer.current);
     ignoreMapGestureUntil.current = Date.now() + 1200;
+    // Totale route + ballonnen; taxi alleen meekaderen tijdens ophalen (follow).
     fitMapToPoints(
       tripMapRef.current,
-      tripRoutePoints(live, tripRoute, activeTaxiLoc),
+      tripRoutePoints(live, tripRoute, null),
       TRIP_ROUTE_FIT_PADDING
     );
   }
@@ -1816,8 +2049,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     if (routeCoords.length > 1) points.push(...routeCoords);
     if (pickup) points.push({ latitude: pickup.lat, longitude: pickup.lng });
     if (dropoff) points.push({ latitude: dropoff.lat, longitude: dropoff.lng });
-    if (activeTaxiLoc) points.push({ latitude: activeTaxiLoc.lat, longitude: activeTaxiLoc.lng });
-    fitMapToPoints(mapRef.current, points);
+    fitMapToPoints(mapRef.current, points, BOOK_ROUTE_FIT_PADDING);
   }
 
   const showProfileInputs = !contactConfirmed || profileEditing;
@@ -1910,8 +2142,9 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           distance_meters: route.distance_meters,
           duration_seconds: route.duration_seconds,
         });
+        scrollToMap();
       } catch {
-        /* fallback blijft staan */
+        scrollToMap();
       }
     })();
     return () => {
@@ -2367,20 +2600,61 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     });
   }
 
-  function scrollToMap() {
+  function scrollBookToY(anchor: number) {
     Keyboard.dismiss();
-    // Net boven ophaaltijd: veld volledig zichtbaar + kiesbaar, map eronder.
     const go = () => {
-      const anchor =
-        pickupAtSectionY.current > 0
-          ? pickupAtSectionY.current
-          : Math.max(0, mapSectionY.current - 120);
-      const y = Math.max(0, anchor - 16);
+      const chromeH = USE_NEXA_BOOKING_REDESIGN ? insets.top + APP_CHROME_HEIGHT : 0;
+      const y = Math.max(0, anchor - chromeH - 12);
       bookScrollRef.current?.scrollTo({ y, animated: true });
     };
     requestAnimationFrame(go);
     setTimeout(go, 120);
     setTimeout(go, 320);
+  }
+
+  function scrollToMap() {
+    Keyboard.dismiss();
+    // Kaart bovenaan, Rit & prijs er direct onder.
+    const go = () => {
+      const chromeH = insets.top + APP_CHROME_HEIGHT;
+      const y = Math.max(0, mapSectionY.current - chromeH - 8);
+      bookScrollRef.current?.scrollTo({ y, animated: true });
+    };
+    requestAnimationFrame(go);
+    setTimeout(go, 120);
+    setTimeout(go, 320);
+    setTimeout(go, 520);
+  }
+
+  function choosePickupTiming(mode: 'now' | 'later') {
+    pickupTimingRef.current = mode;
+    setPickupTiming(mode);
+  }
+
+  function chooseBaggage(next: boolean) {
+    setTakeBaggage(next);
+    if (!next) {
+      setBaggage({ ...EMPTY_BAGGAGE });
+    }
+  }
+
+  function chooseNote(next: boolean) {
+    setTakeNote(next);
+    if (!next) setRemarks('');
+  }
+
+  function editSummary(target: 'when' | 'passengers' | 'baggage' | 'remarks' | 'offer') {
+    const y =
+      target === 'offer'
+        ? offerSectionY.current
+        : target === 'when'
+        ? pickupAtSectionY.current
+        : target === 'passengers'
+          ? passengersSectionY.current
+          : target === 'baggage'
+            ? baggageSectionY.current
+            : remarksSectionY.current;
+    scrollBookToY(y);
   }
 
   useEffect(() => {
@@ -2390,7 +2664,11 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
 
   function applySuggestion(item: AddressSuggestion, kind: 'pickup' | 'dropoff') {
     const label = bookingAddressLine(item.label) || item.label;
-    const placeName = visiblePlaceName(item.placeName, label) || null;
+    // Bewaar bedrijfs-/stationsnaam (Mebura B.V., Station Enschede) naast het straatadres.
+    const placeName =
+      visiblePlaceName(item.placeName, label) ||
+      visiblePlaceName(item.placeName, item.label) ||
+      null;
     const point = { lat: item.lat, lng: item.lng, address: label, placeName };
     if (kind === 'pickup') {
       setPickup(point);
@@ -3085,9 +3363,11 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     const metrics = routeMetrics;
     if (!metrics) return t("— km · — min");
     const km = (metrics.distance_meters / 1000).toFixed(1).replace('.', ',');
-    const mins = Math.max(1, Math.round(metrics.duration_seconds / 60));
-    return `${km} km · ca. ${mins} min`;
-  }, [routeMetrics]);
+    const duration =
+      formatTripDuration(metrics.duration_seconds) ||
+      `${Math.max(1, Math.round(metrics.duration_seconds / 60))} min`;
+    return `${km} km · ca. ${duration}`;
+  }, [routeMetrics, locale]);
 
   const displayPrice = useMemo(() => {
     if (offer?.price_label) return offer.price_label;
@@ -3111,10 +3391,11 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         initialRegion={mapRegion}
         showsUserLocation
         showsMyLocationButton={false}
-        scrollEnabled
-        zoomEnabled
+        scrollEnabled={false}
+        zoomEnabled={false}
         pitchEnabled={false}
         rotateEnabled={false}
+        pointerEvents="none"
         moveOnMarkerPress={false}
         onTouchStart={noteBookMapTouchStart}
         onTouchEnd={noteBookMapTouchEnd}
@@ -3129,19 +3410,31 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         onRegionChangeComplete={(_region, details) => {
           if (details?.isGesture) noteBookMapGestureEnd();
         }}
+        onMapReady={() => {
+          const map = mapRef.current;
+          if (!map || routeCoords.length < 2) return;
+          map.fitToCoordinates(
+            [
+              ...routeCoords,
+              ...(pickup ? [{ latitude: pickup.lat, longitude: pickup.lng }] : []),
+              ...(dropoff ? [{ latitude: dropoff.lat, longitude: dropoff.lng }] : []),
+            ],
+            { edgePadding: BOOK_ROUTE_FIT_PADDING, animated: false }
+          );
+        }}
       >
         {pickup ? (
           <Marker
             coordinate={{ latitude: pickup.lat, longitude: pickup.lng }}
             title={t("Ophalen")}
             anchor={{ x: 0.5, y: 1 }}
-            tracksViewChanges={false}
+            tracksViewChanges
             zIndex={12}
           >
             {USE_NEXA_BOOKING_REDESIGN ? (
               <MapPlaceCallout
                 label={t('Ophaalpunt')}
-                address={String(pickup.placeName || pickup.address || t('Ophalen'))}
+                {...calloutAddress(pickup.placeName, pickup.address, t('Ophalen'))}
                 tone="blue"
                 icon="person"
               />
@@ -3158,12 +3451,12 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               coordinate={{ latitude: dropoff.lat, longitude: dropoff.lng }}
               title={t("Bestemming")}
               anchor={{ x: 0.5, y: 1 }}
-              tracksViewChanges={false}
+              tracksViewChanges
               zIndex={12}
             >
               <MapPlaceCallout
                 label={t('Bestemming')}
-                address={String(dropoff.placeName || dropoff.address || t('Bestemming'))}
+                {...calloutAddress(dropoff.placeName, dropoff.address, t('Bestemming'))}
                 tone="orange"
                 icon="flag"
               />
@@ -3217,13 +3510,14 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         {routeCoords.length > 1 ? (
           <Polyline
             coordinates={routeCoords}
-            strokeColor={USE_NEXA_BOOKING_REDESIGN ? NEON_ROUTE : colors.primary}
+            strokeColor={USE_NEXA_BOOKING_REDESIGN ? routeStroke : colors.primary}
             strokeWidth={USE_NEXA_BOOKING_REDESIGN ? 5 : 4}
             lineCap="round"
             lineJoin="round"
           />
         ) : null}
       </MapView>
+      <View style={styles.mapScrollShield} />
       <View style={styles.zoomControls} pointerEvents="box-none">
         <Pressable
           onPress={() => zoomMap(1)}
@@ -3269,26 +3563,15 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           <Text style={styles.demoBadgeText}>DEMO</Text>
         </View>
       ) : null}
-      <View style={[styles.fleetBadge, mapBleed && styles.fleetBadgeNexa]}>
-        {mapBleed ? (
-          <View style={styles.routePill}>
-            <Ionicons name="car-sport" size={14} color="#fff" />
-            <Text style={[styles.fleetBadgeText, { color: '#FFFFFF' }]}>
-              {routeMetrics
-                ? `Ca. ${routeSummary}`
-                : freeNearby === 1
-                  ? t('{n} taxi online', { n: freeNearby })
-                  : t('{n} taxi’s online', { n: freeNearby })}
-            </Text>
-          </View>
-        ) : (
+      {mapBleed ? null : (
+        <View style={styles.fleetBadge}>
           <Text style={styles.fleetBadgeText}>
             {freeNearby === 1
               ? t('{n} taxi online', { n: freeNearby })
               : t('{n} taxi’s online', { n: freeNearby })}
           </Text>
-        )}
-      </View>
+        </View>
+      )}
     </View>
   );
 
@@ -3404,30 +3687,161 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   const quotePassengersLabel = String(passengerCount);
   const showQuoteMetrics = !!(quoteDistance || quoteDuration || quotePassengersLabel);
 
-  const priceBlock = displayPrice ? (
-    <Card>
-      <Text style={[styles.section, styles.sectionCenter]}>{t("Rit & prijs")}</Text>
-      {USE_NEXA_BOOKING_REDESIGN ? (
-        <View
-          style={{
-            width: '100%',
-            height: 148,
-            marginBottom: 8,
-            borderRadius: 16,
-            overflow: 'hidden',
-            backgroundColor: colorScheme === 'light' ? '#0B1220' : '#060F1F',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <Image
-            source={require('../../assets/nexa-booking/crops/vehicle_standard_reference.png')}
-            style={{ width: '100%', height: '100%' }}
-            resizeMode="contain"
-          />
-        </View>
-      ) : null}
-      {showQuoteMetrics ? (
+  const pickupSummaryLabel = useMemo(() => {
+    if (USE_NEXA_BOOKING_REDESIGN && pickupTiming === 'now') return t('Nu');
+    return formatPickupAtLabel(pickupAt);
+  }, [pickupAt, pickupTiming, locale]);
+
+  const choiceLines = useMemo(() => {
+    const lines: {
+      key: string;
+      icon: React.ComponentProps<typeof Ionicons>['name'];
+      label: string;
+      value: string;
+      detail?: string;
+      edit?: 'when' | 'passengers' | 'baggage' | 'remarks' | 'offer';
+    }[] = [
+      {
+        key: 'offer',
+        icon: 'car',
+        label: t('Aanbieding'),
+        value: offer?.title ? t(offer.title) : t('Standaard'),
+        edit: 'offer',
+      },
+      {
+        key: 'distance',
+        icon: 'navigate',
+        label: t('Afstand'),
+        value: quoteDistance || '-',
+      },
+      {
+        key: 'price',
+        icon: 'pricetag',
+        label: t('Prijs'),
+        value: displayPrice || '-',
+      },
+      {
+        key: 'when',
+        icon: 'calendar',
+        label: t('Ophaaltijd'),
+        value: pickupSummaryLabel,
+        edit: 'when',
+      },
+      {
+        key: 'passengers',
+        icon: 'people',
+        label: t('Passagiers'),
+        value: String(passengerCount),
+        edit: 'passengers',
+      },
+    ];
+    const baggageChosen = BAGGAGE_ROWS.some((row) => (baggage[row.key] || 0) > 0);
+    if (!baggageChosen) {
+      lines.push({
+        key: 'baggage',
+        icon: 'briefcase',
+        label: t('Bagage'),
+        value: '-',
+        edit: 'baggage',
+      });
+    } else {
+      for (const row of BAGGAGE_ROWS) {
+        const qty = baggage[row.key] || 0;
+        if (qty <= 0) continue;
+        lines.push({
+          key: row.key,
+          icon: BAGGAGE_ICONS[row.key],
+          label: t(row.label),
+          value: String(qty),
+          edit: 'baggage',
+        });
+      }
+    }
+    const note = remarks.trim();
+    lines.push({
+      key: 'remarks',
+      icon: 'chatbubble-ellipses',
+      label: t('Opmerkingen'),
+      value: note ? '' : '-',
+      detail: note,
+      edit: 'remarks',
+    });
+    return lines;
+  }, [pickupSummaryLabel, baggage, remarks, passengerCount, locale, offer?.title, quoteDistance, displayPrice]);
+
+  const carMaxPassengers = quote?.vehicle?.car_max_passengers ?? 4;
+  const fitBlocks = Array.isArray(quote?.baggage?.blocks)
+    ? quote.baggage.blocks
+    : DEFAULT_BAGGAGE_FIT_BLOCKS;
+  const baggageFits = baggageFitsInCar(baggage, fitBlocks);
+  const offerPrice =
+    offer?.price != null && Number.isFinite(Number(offer.price)) ? Number(offer.price) : null;
+  const routeKey = routeMetrics
+    ? `${routeMetrics.distance_meters}|${routeMetrics.duration_seconds}`
+    : '';
+  const sedanPriceRef = useRef<{ key: string; price: number } | null>(null);
+  const bagOkPriceRef = useRef<{ key: string; price: number } | null>(null);
+  if (offerPrice != null && routeKey) {
+    if (passengerCount <= carMaxPassengers) {
+      sedanPriceRef.current = { key: routeKey, price: offerPrice };
+    }
+    if (baggageFits) {
+      bagOkPriceRef.current = { key: routeKey, price: offerPrice };
+    }
+  }
+  const priceMovedFrom = (snap: { key: string; price: number } | null) =>
+    offerPrice != null &&
+    snap != null &&
+    snap.key === routeKey &&
+    Math.abs(offerPrice - snap.price) >= 0.01;
+  const passengerVehicleNotice =
+    quote?.vehicle?.passenger_price_changed === true ||
+    (passengerCount > carMaxPassengers && priceMovedFrom(sedanPriceRef.current));
+  const baggagePriceChanged =
+    quote?.vehicle?.baggage_price_changed === true ||
+    quote?.baggage?.price_changed === true ||
+    (!baggageFits && priceMovedFrom(bagOkPriceRef.current));
+  const baggageVehicleUpgraded =
+    quote?.baggage?.van_upgrade === true || !baggageFits;
+  const baggageNoticeText = baggagePriceChanged
+    ? VEHICLE_ADJUSTED_NOTICE
+    : VEHICLE_ADJUSTED_ONLY;
+  const baggageUpgradeRow = baggageVehicleUpgraded
+    ? baggageLimitRow(baggage, fitBlocks)
+    : null;
+
+  const payHint = canDispatch ? (
+    <Text
+      style={[
+        styles.meta,
+        {
+          marginTop: 12,
+          marginBottom: 10,
+          color: colorScheme === 'light' ? nexaBookingTheme.color.inkMuted : colors.muted,
+        },
+      ]}
+    >
+      {t('Om te boeken betaal je eerst. Je wordt doorgestuurd naar een betaalpagina.')}
+    </Text>
+  ) : null;
+
+  const bookAction = USE_NEXA_BOOKING_REDESIGN ? (
+    <NexaPrimaryButton
+      title={t('Boek de rit')}
+      onPress={onBook}
+      loading={busy}
+      disabled={!canDispatch}
+    />
+  ) : (
+    <PrimaryButton
+      title={t('Taxi aanvragen')}
+      onPress={onBook}
+      loading={busy}
+      disabled={!canDispatch}
+    />
+  );
+
+  const quoteMetricsView = showQuoteMetrics ? (
         <View style={styles.quoteMetricsBox}>
           <View style={styles.tripMetrics}>
             {quoteDistance ? (
@@ -3463,29 +3877,210 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         </View>
       ) : (
         <Text style={styles.routeSummary}>{routeSummary}</Text>
-      )}
+      );
+
+  const ridePriceInner = (
+    <>
+      <Text style={[styles.section, styles.sectionCenter, styles.summaryTitle]}>
+        {t('Rit & prijs')}
+      </Text>
+      {quoteMetricsView}
       <View style={styles.quotePriceSlot}>
         <Text style={styles.price} numberOfLines={1}>
           {displayPrice}
         </Text>
       </View>
-      <Text
-        style={[
-          styles.meta,
-          styles.quoteMetaCenter,
-          freeNearby > 0 ? null : styles.quoteMetaNoTaxi,
-        ]}
-      >
-        {freeNearby > 0
-          ? freeNearby === 1
-            ? t('{n} taxi in de buurt', { n: freeNearby })
-            : t('{n} taxi’s in de buurt', { n: freeNearby })
-          : t("Geen vrije taxi in de buurt")}
-      </Text>
-
+      {bookingTaxiCount > 0 ? (
+        <Text style={[styles.meta, styles.quoteMetaCenter]}>
+          {bookingTaxiCount === 1
+            ? t('{n} taxi in de buurt', { n: bookingTaxiCount })
+            : t('{n} taxi’s in de buurt', { n: bookingTaxiCount })}
+        </Text>
+      ) : (
+        <View style={[styles.noTaxiBadge, colorScheme === 'light' && styles.noTaxiBadgeLight]}>
+          <Text style={styles.noTaxiBadgeText}>{t('Geen vrije taxi in de buurt')}</Text>
+        </View>
+      )}
       {fieldErrors.offer ? <Text style={styles.fieldErrorText}>{fieldErrors.offer}</Text> : null}
-    </Card>
+    </>
+  );
+
+  const ridePriceCard = displayPrice ? (
+    USE_NEXA_BOOKING_REDESIGN ? (
+      <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
+        {ridePriceInner}
+      </NexaGlowCard>
+    ) : (
+      <Card>{ridePriceInner}</Card>
+    )
   ) : null;
+
+  const summaryInner = (
+    <>
+      <Text style={[styles.section, styles.sectionCenter, styles.summaryTitle]}>
+        {t('Samenvatting rit')}
+      </Text>
+      {USE_NEXA_BOOKING_REDESIGN ? (
+        <View
+          style={{
+            width: '100%',
+            height: 148,
+            marginBottom: 6,
+            borderRadius: 16,
+            overflow: 'hidden',
+          }}
+        >
+          <Image
+            source={exactModeAsset(exactHeroPlan, colorScheme === 'light')}
+            style={{ width: '100%', height: '100%' }}
+            resizeMode="cover"
+          />
+        </View>
+      ) : null}
+      {fieldErrors.offer ? <Text style={styles.fieldErrorText}>{fieldErrors.offer}</Text> : null}
+
+      <View style={styles.choiceBlock}>
+        {choiceLines.map((line) => (
+          <View key={line.key}>
+            <View style={styles.choiceRow}>
+              <Ionicons name={line.icon} size={16} color="#FF8A00" />
+              <Text style={styles.choiceLabel} numberOfLines={1}>
+                {line.label}
+              </Text>
+              {line.detail ? (
+                <View style={styles.choiceValue} />
+              ) : (
+                <Text style={styles.choiceValue} numberOfLines={2}>
+                  {line.value}
+                </Text>
+              )}
+              {line.edit ? (
+                <Pressable
+                  onPress={() => editSummary(line.edit!)}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('Wijzig {label}', { label: line.label })}
+                  style={styles.summaryEditBtn}
+                >
+                  <Ionicons name="create-outline" size={18} color="#FF8A00" />
+                </Pressable>
+              ) : (
+                <View style={styles.summaryEditBtn} />
+              )}
+            </View>
+            {line.detail ? <Text style={styles.choiceRemark}>{line.detail}</Text> : null}
+          </View>
+        ))}
+      </View>
+      <View style={[styles.bookActionInCard, showNoTaxiWarn && styles.bookActionInCardWarn]}>
+        {showNoTaxiWarn ? (
+          <Text style={[styles.warnText, styles.warnTextInSummary]}>
+            {t("Geen taxi’s beschikbaar. We sturen geen rit uit. Je krijgt een melding zodra er weer een taxi beschikbaar is.")}
+          </Text>
+        ) : null}
+        {payHint}
+        {bookAction}
+      </View>
+    </>
+  );
+
+  const priceBlock = displayPrice ? (
+    USE_NEXA_BOOKING_REDESIGN ? (
+      <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
+        {summaryInner}
+      </NexaGlowCard>
+    ) : (
+      <Card>{summaryInner}</Card>
+    )
+  ) : null;
+
+  const yesNoChoice = (value: boolean, onChange: (next: boolean) => void) => (
+    <View style={styles.yesNoRow}>
+      {(
+        [
+          { yes: true, label: t('Ja') },
+          { yes: false, label: t('Nee') },
+        ] as const
+      ).map((opt) => {
+        const active = value === opt.yes;
+        return (
+          <Pressable
+            key={opt.label}
+            onPress={() => onChange(opt.yes)}
+            style={styles.yesNoSeg}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+          >
+            {active ? (
+              <LinearGradient
+                colors={['#3BA0FF', '#0F84FF', '#055FBF']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.yesNoFill}
+              >
+                <Text style={styles.yesNoOn}>{opt.label}</Text>
+              </LinearGradient>
+            ) : (
+              <View style={[styles.yesNoOff, colorScheme === 'light' && styles.yesNoOffLight]}>
+                <Text style={[styles.yesNoOffText, { color: colors.text }]}>{opt.label}</Text>
+              </View>
+            )}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const baggageOptionRows = (ink: string, muted: string) =>
+    BAGGAGE_ROWS.map((row, index) => (
+      <View key={row.key}>
+        <View style={[styles.baggageRow, index === 0 && styles.baggageRowFirst]}>
+          <View style={styles.baggageLabelWrap}>
+            <Ionicons
+              name={BAGGAGE_ICONS[row.key]}
+              size={15}
+              color="#FF8A00"
+              style={styles.baggageTypeIcon}
+            />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.baggageLabel, { color: ink }]}>{t(row.label)}</Text>
+              <Text style={[styles.baggageHint, { color: muted }]}>{t(row.hint)}</Text>
+            </View>
+          </View>
+          <View style={styles.qtyWrap}>
+            <Pressable
+              onPress={() => bumpBaggage(row.key, -1, row.max)}
+              style={styles.qtyBtn}
+            >
+              <Text style={styles.qtyBtnText}>−</Text>
+            </Pressable>
+            <Text style={[styles.qtyValue, { color: ink }]}>{baggage[row.key]}</Text>
+            <Pressable
+              onPress={() => bumpBaggage(row.key, 1, row.max)}
+              style={styles.qtyBtn}
+            >
+              <Text style={styles.qtyBtnText}>+</Text>
+            </Pressable>
+          </View>
+        </View>
+        {baggageUpgradeRow === row.key ? (
+          baggagePriceChanged ? (
+            <View>
+              <Text style={[styles.upgradeNote, styles.upgradeNoteCenter, styles.upgradeNoteLine]}>
+                {t(VEHICLE_ADJUSTED_ONLY)}
+              </Text>
+              <Text style={[styles.upgradeNote, styles.upgradeNoteCenter]}>
+                {t(VEHICLE_PRICE_CHANGED)}
+              </Text>
+            </View>
+          ) : (
+            <Text style={[styles.upgradeNote, styles.upgradeNoteCenter]}>
+              {t(baggageNoticeText)}
+            </Text>
+          )
+        ) : null}
+      </View>
+    ));
 
   const bookContent = (
     <>
@@ -3595,22 +4190,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               },
             }))}
           />
-          <View
-            style={{ marginBottom: 10 }}
-            onLayout={(e) => {
-              pickupAtSectionY.current = e.nativeEvent.layout.y;
-            }}
-          >
-            <PickupAtField
-              variant="nexa"
-              value={pickupAt}
-              error={fieldErrors.pickupAt}
-              onChange={(next) => {
-                setPickupAt(next);
-                setFieldErrors((e) => ({ ...e, pickupAt: undefined }));
-              }}
-            />
-          </View>
         </>
       ) : (
         <>
@@ -3712,22 +4291,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
             ))}
           </Card>
 
-          <View
-            onLayout={(e) => {
-              pickupAtSectionY.current = e.nativeEvent.layout.y;
-            }}
-          >
-            <Card>
-              <PickupAtField
-                value={pickupAt}
-                error={fieldErrors.pickupAt}
-                onChange={(next) => {
-                  setPickupAt(next);
-                  setFieldErrors((e) => ({ ...e, pickupAt: undefined }));
-                }}
-              />
-            </Card>
-          </View>
         </>
       )}
 
@@ -3739,19 +4302,85 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         {mapBlock}
       </View>
 
-      {priceBlock}
+      {pickup && dropoff ? (
+        <>
+      <View
+        onLayout={(e) => {
+          offerSectionY.current = e.nativeEvent.layout.y;
+        }}
+      >
+        {serviceOffers.length > 0 ? (
+          USE_NEXA_BOOKING_REDESIGN ? (
+            <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
+              <RideOfferPicker
+                offers={serviceOffers}
+                selectedId={offer?.id ?? null}
+                light={colorScheme === 'light'}
+                ink={nexaSurfaceText(colorScheme === 'light')}
+                muted={nexaSurfaceMuted(colorScheme === 'light')}
+                onSelect={setPickedOfferId}
+              />
+            </NexaGlowCard>
+          ) : (
+            <Card>
+              <RideOfferPicker
+                offers={serviceOffers}
+                selectedId={offer?.id ?? null}
+                light={colorScheme === 'light'}
+                ink={colors.text}
+                muted={colors.muted}
+                onSelect={setPickedOfferId}
+              />
+            </Card>
+          )
+        ) : (
+          ridePriceCard
+        )}
+      </View>
 
+      <View
+        style={{ marginBottom: 10 }}
+        onLayout={(e) => {
+          pickupAtSectionY.current = e.nativeEvent.layout.y;
+        }}
+      >
+        {USE_NEXA_BOOKING_REDESIGN ? (
+          <PickupAtField
+            variant="nexa"
+            value={pickupAt}
+            error={fieldErrors.pickupAt}
+            onTimingChange={choosePickupTiming}
+            onChange={(next) => {
+              setPickupAt(next);
+              setFieldErrors((e) => ({ ...e, pickupAt: undefined }));
+            }}
+          />
+        ) : (
+          <Card>
+            <PickupAtField
+              value={pickupAt}
+              error={fieldErrors.pickupAt}
+              onChange={(next) => {
+                setPickupAt(next);
+                setFieldErrors((e) => ({ ...e, pickupAt: undefined }));
+              }}
+            />
+          </Card>
+        )}
+      </View>
+
+      <View
+        onLayout={(e) => {
+          passengersSectionY.current = e.nativeEvent.layout.y;
+        }}
+      >
       {USE_NEXA_BOOKING_REDESIGN ? (
         <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
-          <Text
-            style={[
-              styles.section,
-              styles.sectionCenter,
-              { color: nexaSurfaceText(colorScheme === 'light') },
-            ]}
-          >
-            {t('Passagiers')}
-          </Text>
+          <BookSectionHeading
+            icon="people"
+            title={t('Passagiers')}
+            color={nexaSurfaceText(colorScheme === 'light')}
+          />
           <View style={[styles.qtyWrap, styles.qtyWrapCenter]}>
             <Pressable
               onPress={() => bumpPassengers(-1)}
@@ -3781,10 +4410,13 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               </Text>
             </Pressable>
           </View>
+          {passengerVehicleNotice ? (
+            <Text style={styles.upgradeNote}>{t(VEHICLE_ADJUSTED_NOTICE)}</Text>
+          ) : null}
         </NexaGlowCard>
       ) : (
         <Card>
-          <Text style={[styles.section, styles.sectionCenter]}>{t('Passagiers')}</Text>
+          <BookSectionHeading icon="people" title={t('Passagiers')} color={colors.text} />
           <View style={[styles.qtyWrap, styles.qtyWrapCenter]}>
             <Pressable
               onPress={() => bumpPassengers(-1)}
@@ -3810,112 +4442,103 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               </Text>
             </Pressable>
           </View>
+          {passengerVehicleNotice ? (
+            <Text style={styles.upgradeNote}>{t(VEHICLE_ADJUSTED_NOTICE)}</Text>
+          ) : null}
         </Card>
       )}
+      </View>
 
+      <View
+        onLayout={(e) => {
+          baggageSectionY.current = e.nativeEvent.layout.y;
+        }}
+      >
       {USE_NEXA_BOOKING_REDESIGN ? (
         <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
-          <Text style={[styles.section, { color: nexaSurfaceText(colorScheme === 'light') }]}>
-            {t('Bagage')}
+          <BookSectionHeading
+            icon="briefcase"
+            title={t('Bagage')}
+            color={nexaSurfaceText(colorScheme === 'light')}
+          />
+          <Text style={[styles.askText, { color: nexaSurfaceText(colorScheme === 'light') }]}>
+            {t('Wil je bagage meenemen?')}
           </Text>
-          {BAGGAGE_ROWS.map((row) => (
-            <View key={row.key} style={styles.baggageRow}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={[
-                    styles.baggageLabel,
-                    { color: nexaSurfaceText(colorScheme === 'light') },
-                  ]}
-                >
-                  {t(row.label)}
-                </Text>
-                <Text
-                  style={[
-                    styles.baggageHint,
-                    { color: nexaSurfaceMuted(colorScheme === 'light') },
-                  ]}
-                >
-                  {t(row.hint)}
-                </Text>
-              </View>
-              <View style={styles.qtyWrap}>
-                <Pressable
-                  onPress={() => bumpBaggage(row.key, -1, row.max)}
-                  style={styles.qtyBtn}
-                >
-                  <Text style={styles.qtyBtnText}>−</Text>
-                </Pressable>
-                <Text
-                  style={[
-                    styles.qtyValue,
-                    { color: nexaSurfaceText(colorScheme === 'light') },
-                  ]}
-                >
-                  {baggage[row.key]}
-                </Text>
-                <Pressable
-                  onPress={() => bumpBaggage(row.key, 1, row.max)}
-                  style={styles.qtyBtn}
-                >
-                  <Text style={styles.qtyBtnText}>+</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
+          {yesNoChoice(takeBaggage, chooseBaggage)}
+          {takeBaggage
+            ? baggageOptionRows(
+                nexaSurfaceText(colorScheme === 'light'),
+                nexaSurfaceMuted(colorScheme === 'light')
+              )
+            : null}
         </NexaGlowCard>
       ) : (
         <Card>
-          <Text style={styles.section}>{t('Bagage')}</Text>
-          {BAGGAGE_ROWS.map((row) => (
-            <View key={row.key} style={styles.baggageRow}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.baggageLabel}>{t(row.label)}</Text>
-                <Text style={styles.baggageHint}>{t(row.hint)}</Text>
-              </View>
-              <View style={styles.qtyWrap}>
-                <Pressable
-                  onPress={() => bumpBaggage(row.key, -1, row.max)}
-                  style={styles.qtyBtn}
-                >
-                  <Text style={styles.qtyBtnText}>−</Text>
-                </Pressable>
-                <Text style={styles.qtyValue}>{baggage[row.key]}</Text>
-                <Pressable
-                  onPress={() => bumpBaggage(row.key, 1, row.max)}
-                  style={styles.qtyBtn}
-                >
-                  <Text style={styles.qtyBtnText}>+</Text>
-                </Pressable>
-              </View>
-            </View>
-          ))}
+          <BookSectionHeading icon="briefcase" title={t('Bagage')} color={colors.text} />
+          <Text style={styles.askText}>{t('Wil je bagage meenemen?')}</Text>
+          {yesNoChoice(takeBaggage, chooseBaggage)}
+          {takeBaggage ? baggageOptionRows(colors.text, colors.muted) : null}
         </Card>
       )}
+      </View>
 
+      <View
+        onLayout={(e) => {
+          remarksSectionY.current = e.nativeEvent.layout.y;
+        }}
+      >
       {USE_NEXA_BOOKING_REDESIGN ? (
         <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
-          <Field
-            label="Opmerkingen"
-            value={remarks}
-            onChangeText={setRemarks}
-            placeholder={t('Bijv. bakfiets, hulp bij instappen…')}
-            multiline
+          <BookSectionHeading
+            icon="chatbubble-ellipses"
+            title={t('Heb je iets te melden aan de chauffeur?')}
+            color={nexaSurfaceText(colorScheme === 'light')}
           />
+          {yesNoChoice(takeNote, chooseNote)}
+          {takeNote ? (
+            <View style={{ marginTop: 12 }}>
+              <Field
+                label=""
+                value={remarks}
+                onChangeText={setRemarks}
+                placeholder={t('Bijv. bakfiets, hulp bij instappen…')}
+                multiline
+                inputFontSize={14}
+              />
+            </View>
+          ) : null}
         </NexaGlowCard>
       ) : (
         <Card>
-          <Field
-            label="Opmerkingen"
-            value={remarks}
-            onChangeText={setRemarks}
-            placeholder={t('Bijv. bakfiets, hulp bij instappen…')}
-            multiline
+          <BookSectionHeading
+            icon="chatbubble-ellipses"
+            title={t('Heb je iets te melden aan de chauffeur?')}
+            color={colors.text}
           />
+          {yesNoChoice(takeNote, chooseNote)}
+          {takeNote ? (
+            <View style={{ marginTop: 12 }}>
+              <Field
+                label=""
+                value={remarks}
+                onChangeText={setRemarks}
+                placeholder={t('Bijv. bakfiets, hulp bij instappen…')}
+                multiline
+                inputFontSize={14}
+              />
+            </View>
+          ) : null}
         </Card>
       )}
+      </View>
 
       {USE_NEXA_BOOKING_REDESIGN ? (
         <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
+          <BookSectionHeading
+            icon="person"
+            title={t('Contact')}
+            color={nexaSurfaceText(colorScheme === 'light')}
+          />
           {showBookContactInputs ? (
             <>
               <View style={styles.nameRow}>
@@ -3929,6 +4552,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                     }}
                     autoCapitalize="words"
                     error={fieldErrors.firstName}
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
                   />
                 </View>
                 <View style={{ width: 10 }} />
@@ -3942,6 +4567,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                     }}
                     autoCapitalize="words"
                     error={fieldErrors.lastName}
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
                   />
                 </View>
               </View>
@@ -3967,6 +4594,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 autoCapitalize="none"
                 placeholder="naam@email.nl"
                 error={fieldErrors.email}
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
               />
               {bookContactEditing ? (
                 <>
@@ -4016,6 +4645,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         </NexaGlowCard>
       ) : (
         <Card>
+          <BookSectionHeading icon="person" title={t('Contact')} color={colors.text} />
           {showBookContactInputs ? (
             <>
               <View style={styles.nameRow}>
@@ -4029,6 +4659,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                     }}
                     autoCapitalize="words"
                     error={fieldErrors.firstName}
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
                   />
                 </View>
                 <View style={{ width: 10 }} />
@@ -4042,6 +4674,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                     }}
                     autoCapitalize="words"
                     error={fieldErrors.lastName}
+                    returnKeyType="done"
+                    onSubmitEditing={() => Keyboard.dismiss()}
                   />
                 </View>
               </View>
@@ -4067,6 +4701,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 autoCapitalize="none"
                 placeholder="naam@email.nl"
                 error={fieldErrors.email}
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
               />
               {bookContactEditing ? (
                 <>
@@ -4116,48 +4752,21 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         </Card>
       )}
 
+      {priceBlock ?? (
+        <View style={[styles.bookActionInCard, showNoTaxiWarn && styles.bookActionInCardWarn]}>
+          {showNoTaxiWarn ? (
+            <Text style={[styles.warnText, styles.warnTextInSummary]}>
+              {t("Geen taxi’s beschikbaar. We sturen geen rit uit. Je krijgt een melding zodra er weer een taxi beschikbaar is.")}
+            </Text>
+          ) : null}
+          {payHint}
+          {bookAction}
+        </View>
+      )}
+        </>
+      ) : null}
       {locationError ? <ErrorText>{locationError}</ErrorText> : null}
       {error && !showNoTaxiWarn ? <ErrorText>{error}</ErrorText> : null}
-      {showNoTaxiWarn ? (
-        <Text style={[styles.warnText, { marginBottom: 10 }]}>
-          {t("Geen taxi’s beschikbaar. We sturen geen rit uit. Je krijgt een melding zodra er weer een taxi beschikbaar is.")}
-        </Text>
-      ) : null}
-      {/* Marketplace-boekingen vereisen altijd eerst Mollie-betaling. */}
-      {canDispatch ? (
-        <Text
-          style={[
-            styles.meta,
-            {
-              marginTop: 0,
-              marginBottom: 10,
-              color:
-                colorScheme === 'light'
-                  ? nexaBookingTheme.color.inkMuted
-                  : colors.muted,
-            },
-          ]}
-        >
-          {t(
-            'Om te boeken betaal je eerst. Je wordt doorgestuurd naar een betaalpagina.'
-          )}
-        </Text>
-      ) : null}
-      {USE_NEXA_BOOKING_REDESIGN ? (
-        <NexaPrimaryButton
-          title={t('Boek de rit')}
-          onPress={onBook}
-          loading={busy}
-          disabled={!canDispatch}
-        />
-      ) : (
-        <PrimaryButton
-          title={t("Taxi aanvragen")}
-          onPress={onBook}
-          loading={busy}
-          disabled={!canDispatch}
-        />
-      )}
     </>
   );
 
@@ -4986,7 +5595,9 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
             </Text>
             <View style={styles.liveTitleUnderline} />
           </View>
-          {driverComing || liveFollowUi || tripStarted ? (
+        </View>
+        {driverComing || liveFollowUi || tripStarted ? (
+          <View style={styles.liveTrackingAboveMap}>
             <View style={styles.liveTrackingPillHd}>
               <Ionicons
                 name="radio"
@@ -5004,8 +5615,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 {t('Live tracking')}
               </Text>
             </View>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
         <View
           style={[
             styles.mapWrap,
@@ -5049,7 +5660,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               >
                 <MapPlaceCallout
                   label={t('Ophaalpunt')}
-                  address={String(live.pickup_place_name || live.pickup_address || t('Ophalen'))}
+                  {...calloutAddress(live.pickup_place_name, live.pickup_address, t('Ophalen'))}
                   tone="blue"
                   icon="person"
                 />
@@ -5068,8 +5679,10 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               >
                 <MapPlaceCallout
                   label={t('Bestemming')}
-                  address={String(
-                    live.dropoff_place_name || live.dropoff_address || t('Bestemming')
+                  {...calloutAddress(
+                    live.dropoff_place_name,
+                    live.dropoff_address,
+                    t('Bestemming')
                   )}
                   tone="orange"
                   icon="flag"
@@ -5103,7 +5716,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
             {tripRoute.length > 1 ? (
               <Polyline
                 coordinates={tripRoute}
-                strokeColor={NEON_ROUTE}
+                strokeColor={routeStroke}
                 strokeWidth={5}
                 lineCap="round"
                 lineJoin="round"
@@ -5333,8 +5946,22 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         <NexaGlowCard contentStyle={styles.profileGlowInner} style={styles.profileGlowCard}>
           {showProfileInputs ? (
             <>
-              <Field label={t("Voornaam")} value={firstName} onChangeText={setFirstName} autoCapitalize="words" />
-              <Field label={t("Achternaam")} value={lastName} onChangeText={setLastName} autoCapitalize="words" />
+              <Field
+                label={t("Voornaam")}
+                value={firstName}
+                onChangeText={setFirstName}
+                autoCapitalize="words"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
+              />
+              <Field
+                label={t("Achternaam")}
+                value={lastName}
+                onChangeText={setLastName}
+                autoCapitalize="words"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
+              />
               <Field
                 label={t("Telefoon")}
                 value={phone}
@@ -5349,6 +5976,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 keyboardType="email-address"
                 autoCapitalize="none"
                 placeholder="naam@email.nl"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
               />
               {profileSaved ? (
                 <Text style={[styles.meta, { color: colors.success }]}>{t("Opgeslagen.")}</Text>
@@ -5390,8 +6019,22 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         <Card>
           {showProfileInputs ? (
             <>
-              <Field label={t("Voornaam")} value={firstName} onChangeText={setFirstName} autoCapitalize="words" />
-              <Field label={t("Achternaam")} value={lastName} onChangeText={setLastName} autoCapitalize="words" />
+              <Field
+                label={t("Voornaam")}
+                value={firstName}
+                onChangeText={setFirstName}
+                autoCapitalize="words"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
+              />
+              <Field
+                label={t("Achternaam")}
+                value={lastName}
+                onChangeText={setLastName}
+                autoCapitalize="words"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
+              />
               <Field
                 label={t("Telefoon")}
                 value={phone}
@@ -5406,6 +6049,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 keyboardType="email-address"
                 autoCapitalize="none"
                 placeholder="naam@email.nl"
+                returnKeyType="done"
+                onSubmitEditing={() => Keyboard.dismiss()}
               />
               {profileSaved ? <Text style={[styles.meta, { color: colors.success }]}>{t("Opgeslagen.")}</Text> : null}
               <PrimaryButton title={t("Opslaan")} onPress={() => void saveProfile()} />
@@ -5497,6 +6142,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         </Card>
       )}
 
+      <GhostButton title={t('Naar startpagina')} onPress={onBack} />
       <DemoModeRow showOpenBooking={false} />
     </ScrollView>
   );
@@ -5579,13 +6225,18 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                       style={styles.formScroll}
                       contentContainerStyle={[
                         styles.scroll,
+                        styles.bookScrollContent,
                         // Zelfde top als Home: geen lege strip boven de hero.
                         USE_NEXA_BOOKING_REDESIGN ? { paddingTop: 0 } : null,
+                        // Alleen Android: keyboardOverlap. Geen iOS keyboard-insets
+                        // (die lieten lege scrollruimte onder de content achter).
                         { paddingBottom: 24 + keyboardOverlap },
                       ]}
                       keyboardShouldPersistTaps="handled"
                       keyboardDismissMode="on-drag"
-                      automaticallyAdjustKeyboardInsets
+                      bounces={false}
+                      alwaysBounceVertical={false}
+                      overScrollMode="never"
                       nestedScrollEnabled
                       removeClippedSubviews={false}
                       scrollEventThrottle={8}
@@ -5625,28 +6276,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                           pointerEvents="box-none"
                         >
                           <View style={nexaHeroChromeRow}>
-                            <View style={nexaHeroSideSlot}>
-                              <Pressable
-                                onPress={onBack}
-                                hitSlop={10}
-                                accessibilityRole="button"
-                                accessibilityLabel={t('Naar startpagina')}
-                                style={[
-                                  styles.bookStickyBack,
-                                  colorScheme === 'light' && styles.bookStickyBackLight,
-                                ]}
-                              >
-                                <Ionicons
-                                  name="home-outline"
-                                  size={24}
-                                  color={
-                                    colorScheme === 'light'
-                                      ? nexaBookingTheme.color.ink
-                                      : '#FFFFFF'
-                                  }
-                                />
-                              </Pressable>
-                            </View>
+                            <View style={nexaHeroSideSlot} />
                             <Pressable
                               onPress={() => {
                                 setTab('home');
@@ -5893,6 +6523,9 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           placeholder={t("Optionele opmerking")}
           placeholderTextColor={colors.muted}
           multiline
+          returnKeyType="done"
+          blurOnSubmit
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
         {rateError ? (
           <Text style={[styles.ratingComment, { color: colors.danger, marginBottom: 12 }]}>
@@ -5966,6 +6599,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           onChangeText={setComplaintSubject}
           placeholder={t('Onderwerp')}
           placeholderTextColor={colors.muted}
+          returnKeyType="done"
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
         <TextInput
           style={[styles.rateInput, { marginBottom: 10, minHeight: 90 }]}
@@ -5974,6 +6609,9 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           placeholder={t('Omschrijving van de klacht')}
           placeholderTextColor={colors.muted}
           multiline
+          returnKeyType="done"
+          blurOnSubmit
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
         <TextInput
           style={[styles.rateInput, { marginBottom: 10, minHeight: 40 }]}
@@ -5983,6 +6621,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           placeholderTextColor={colors.muted}
           keyboardType="email-address"
           autoCapitalize="none"
+          returnKeyType="done"
+          onSubmitEditing={() => Keyboard.dismiss()}
         />
         <TextInput
           style={[styles.rateInput, { marginBottom: 10, minHeight: 40 }]}
@@ -5991,6 +6631,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           placeholder={t('Telefoon (optioneel)')}
           placeholderTextColor={colors.muted}
           keyboardType="phone-pad"
+          {...numberPadDismissProps('phone-pad')}
         />
         {complaintError ? (
           <Text style={[styles.ratingComment, { color: colors.danger, marginBottom: 12 }]}>
@@ -6407,6 +7048,11 @@ function makeStyles(colors: ColorPalette) {
       paddingTop: 4,
       paddingBottom: 24,
     },
+    /** Geen flexGrow: contenthoogte = echte content, niet langer dan nodig. */
+    bookScrollContent: {
+      flexGrow: 0,
+      flexShrink: 0,
+    },
     activeBanner: {
       flexDirection: 'row',
       alignItems: 'center',
@@ -6716,12 +7362,8 @@ function makeStyles(colors: ColorPalette) {
       paddingVertical: 12,
     },
     quoteMetricsBox: {
-      borderRadius: 14,
-      borderWidth: StyleSheet.hairlineWidth,
-      borderColor: colors.border,
-      backgroundColor: 'rgba(148,163,184,0.05)',
-      paddingHorizontal: 10,
-      paddingVertical: 12,
+      paddingHorizontal: 4,
+      paddingVertical: 4,
       marginBottom: 4,
     },
     quotePriceSlot: {
@@ -6735,10 +7377,22 @@ function makeStyles(colors: ColorPalette) {
       textAlign: 'center',
       marginTop: 6,
     },
-    quoteMetaNoTaxi: {
-      // Duidelijke oranje waarschuwing (licht #EA580C / donker #FB923C)
-      color: colors.text === '#F8FAFC' ? '#FB923C' : '#EA580C',
-      fontWeight: '600',
+    noTaxiBadge: {
+      alignSelf: 'center',
+      marginTop: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      borderRadius: 999,
+      backgroundColor: '#F97316',
+    },
+    noTaxiBadgeLight: {
+      backgroundColor: '#EA580C',
+    },
+    noTaxiBadgeText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '700',
+      textAlign: 'center',
     },
     tripMetrics: {
       flexDirection: 'row',
@@ -6835,6 +7489,9 @@ function makeStyles(colors: ColorPalette) {
       fontSize: 13,
       fontWeight: '700',
     },
+    mapScrollShield: {
+      ...StyleSheet.absoluteFill,
+    },
     mapWrap: {
       height: 240,
       borderRadius: 16,
@@ -6848,7 +7505,8 @@ function makeStyles(colors: ColorPalette) {
       borderRadius: 22,
       borderWidth: 0,
       borderColor: 'transparent',
-      height: 240,
+      // Ruimer voor ophaal-/bestemmingscallouts op lange routes.
+      height: 360,
       marginBottom: 16,
       backgroundColor: colors.card,
       overflow: 'hidden',
@@ -6878,11 +7536,15 @@ function makeStyles(colors: ColorPalette) {
       borderRadius: 3,
       backgroundColor: nexaBookingTheme.color.orangeHot,
     },
+    liveTrackingAboveMap: {
+      alignSelf: 'flex-end',
+      marginTop: -6,
+      marginBottom: 8,
+    },
     liveTrackingPillHd: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      marginTop: 2,
       paddingHorizontal: 10,
       paddingVertical: 4,
       borderRadius: 12,
@@ -6910,26 +7572,6 @@ function makeStyles(colors: ColorPalette) {
     },
     profileGlowInner: {
       padding: 14,
-    },
-    fleetBadgeNexa: {
-      left: 12,
-      right: undefined,
-      bottom: 12,
-      backgroundColor: 'transparent',
-      borderWidth: 0,
-      paddingHorizontal: 0,
-      paddingVertical: 0,
-    },
-    routePill: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-      backgroundColor: 'rgba(6,19,41,0.88)',
-      borderRadius: 999,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
-      borderWidth: 1,
-      borderColor: 'rgba(110,190,255,0.45)',
     },
     followMapBlock: {
       marginTop: 2,
@@ -7090,6 +7732,12 @@ function makeStyles(colors: ColorPalette) {
     },
     sectionCenter: {
       textAlign: 'center',
+    },
+    summaryTitle: {
+      color: colors.text,
+      fontSize: 16,
+      fontWeight: '800',
+      marginBottom: 10,
     },
     qtyWrapCenter: {
       justifyContent: 'center',
@@ -7393,6 +8041,120 @@ function makeStyles(colors: ColorPalette) {
       paddingVertical: 10,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: colors.border,
+    },
+    baggageRowFirst: {
+      borderTopWidth: 0,
+    },
+    baggageLabelWrap: {
+      flex: 1,
+      minWidth: 0,
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+    },
+    baggageTypeIcon: {
+      marginTop: 2,
+    },
+    upgradeNote: {
+      color: colors.amber,
+      fontSize: 13,
+      lineHeight: 18,
+      marginTop: -2,
+      marginBottom: 8,
+    },
+    upgradeNoteCenter: {
+      textAlign: 'center',
+    },
+    upgradeNoteLine: {
+      marginBottom: 0,
+    },
+    choiceBlock: {
+      marginTop: 14,
+      gap: 8,
+    },
+    choiceRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    choiceLabel: {
+      flex: 1,
+      color: colors.muted,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    choiceValue: {
+      flex: 1.2,
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '700',
+      textAlign: 'right',
+    },
+    choiceRemark: {
+      color: colors.text,
+      fontSize: 14,
+      fontWeight: '600',
+      lineHeight: 20,
+      marginTop: 4,
+    },
+    bookActionInCard: {
+      marginTop: 22,
+    },
+    bookActionInCardWarn: {
+      marginTop: 12,
+    },
+    warnTextInSummary: {
+      marginTop: 0,
+      marginBottom: 12,
+    },
+    summaryEditBtn: {
+      padding: 2,
+    },
+    askText: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+      textAlign: 'center',
+      marginBottom: 10,
+    },
+    yesNoRow: {
+      flexDirection: 'row',
+      gap: 10,
+    },
+    yesNoSeg: {
+      flex: 1,
+      borderRadius: 14,
+      overflow: 'hidden',
+      minHeight: 44,
+    },
+    yesNoFill: {
+      flex: 1,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    yesNoOn: {
+      color: '#fff',
+      fontSize: 15,
+      fontWeight: '800',
+    },
+    yesNoOff: {
+      flex: 1,
+      minHeight: 44,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 14,
+      borderWidth: 1.5,
+      borderColor: 'rgba(110,190,255,0.35)',
+      backgroundColor: 'rgba(16,37,66,0.55)',
+    },
+    yesNoOffLight: {
+      backgroundColor: 'rgba(255,255,255,0.75)',
+      borderColor: 'rgba(8,125,255,0.28)',
+    },
+    yesNoOffText: {
+      fontSize: 15,
+      fontWeight: '700',
     },
     baggageLabel: {
       color: colors.text,

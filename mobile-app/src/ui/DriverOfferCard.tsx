@@ -828,12 +828,14 @@ export function DriverOfferCard(props: DriverOfferCardProps) {
 
           {showFee && fee ? (
             <View style={styles.feeBox} accessibilityLabel="Fee-splitsing">
+              {fee.customer_pays != null ? (
               <View style={styles.feeRow}>
                 <Text style={styles.feeLabel}>{t("Klant betaalt")}</Text>
                 <Text style={styles.feeValue}>
-                  {fee.customer_pays != null ? formatEuroNl(Number(fee.customer_pays)) : '—'}
+                  {formatEuroNl(Number(fee.customer_pays))}
                 </Text>
               </View>
+              ) : null}
               <View style={styles.feeRow}>
                 <Text style={styles.feeLabel}>{t("Eigenaar")}</Text>
                 <Text style={styles.feeValue}>{fee.owner_name || '—'}</Text>
@@ -842,15 +844,17 @@ export function DriverOfferCard(props: DriverOfferCardProps) {
                 <Text style={styles.feeLabel}>{t("Uitvoerder")}</Text>
                 <Text style={styles.feeValue}>{fee.executor_name || '—'}</Text>
               </View>
+              {fee.nexa_fee != null ? (
               <View style={styles.feeRow}>
                 <Text style={styles.feeLabel}>{t("NEXA fee")}</Text>
                 <Text style={styles.feeValue}>
-                  {fee.nexa_fee != null ? formatEuroNl(Number(fee.nexa_fee)) : '—'}
+                  {formatEuroNl(Number(fee.nexa_fee))}
                   {fee.nexa_fee_percent != null ? (
                     <Text style={styles.feePct}>{` (${fee.nexa_fee_percent}%)`}</Text>
                   ) : null}
                 </Text>
               </View>
+              ) : null}
               <View style={styles.feeRow}>
                 <Text style={styles.feeLabel}>{t("Chauffeur")}</Text>
                 <Text style={styles.feeValue}>

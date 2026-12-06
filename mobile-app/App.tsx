@@ -23,6 +23,7 @@ import { parseAppDeepLink } from './src/linking';
 import { LocaleProvider } from './src/i18n';
 import { ThemeProvider, useTheme } from './src/theme/ThemeContext';
 import { ModalBlurHost } from './src/ui/ModalBlurHost';
+import { KeyboardDismissAccessory } from './src/ui/KeyboardDismissAccessory';
 import { WelcomeScreen } from './src/screens/WelcomeScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { MarketplaceRegisterScreen } from './src/screens/MarketplaceRegisterScreen';
@@ -306,6 +307,8 @@ function AppShell() {
             >
               <RootNavigator />
             </SafeAreaView>
+            {/* Android: Klaar-balk boven toetsenbord. iOS-cijferpads: native Done via numberPadDismissProps. */}
+            <KeyboardDismissAccessory />
           </ModalBlurHost>
         </DemoProvider>
       </AuthProvider>

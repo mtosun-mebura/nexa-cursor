@@ -93,7 +93,7 @@ export const TAXI_BOOKING_MODULE_SCHEMA: ConfigField[] = [
   ]},
   { type: 'group', label: 'Bagage → bus/van', fields: [
     { type: 'checkbox', key: 'logic.baggage_van_upgrade_enabled', label: 'Automatisch bus/van bij te veel bagage' },
-    { type: 'number', key: 'logic.baggage_car_max_units', label: 'Max koffers auto', min: 0, max: 50, step: 1, hint: 'Koffers in de kofferbak, per stuk. Handbagage telt niet. Meer dan dit aantal → bus/van.' },
+    { type: 'number', key: 'logic.baggage_car_max_units', label: 'Max eenheden auto', min: 0, max: 50, step: 1, hint: 'Wordt niet meer gebruikt voor de voertuigkeuze. Combinaties stel je in bij het menu Bagage.' },
     { type: 'select', key: 'logic.baggage_upgrade_person_range', label: 'Personenrange bus/van', options: personRangeOptions.filter((o) => o.value !== '') },
     { type: 'text', key: 'texts.baggage_van_upgrade_message', label: 'Melding op aanbiedingen-stap' },
   ]},

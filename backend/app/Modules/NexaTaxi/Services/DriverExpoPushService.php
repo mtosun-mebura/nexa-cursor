@@ -20,7 +20,8 @@ class DriverExpoPushService
     public function offerBody(RideRequest $ride): string
     {
         $when = $ride->pickup_at?->format('d-m H:i');
-        $amount = $ride->quoted_price ?? $ride->final_price ?? null;
+        $auction = app(TaxiRideAuction::class)->driverAmount($ride);
+        $amount = $auction ?? $ride->quoted_price ?? $ride->final_price ?? null;
         $price = is_numeric($amount) ? '€ '.number_format((float) $amount, 2, ',', '') : null;
         $parts = array_values(array_filter(
             [

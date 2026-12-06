@@ -84,6 +84,7 @@ class GeneralSetting extends Model
         'vehicle_dummy_background_color',
         'vehicle_dummy_selected',
         'vehicle_dummy_custom_images',
+        'taxi_baggage_fit_blocks',
     ];
 
     /** Tenant-mailserver; leeg = NEXA Suite-mailserver (`company_id` null) of `.env`. */
@@ -203,7 +204,8 @@ class GeneralSetting extends Model
         return str_starts_with($key, 'taxi_dispatch_')
             || str_starts_with($key, 'taxi_network_')
             || str_starts_with($key, 'taxi_marketplace_')
-            || str_starts_with($key, 'taxi_booking_discount_');
+            || str_starts_with($key, 'taxi_booking_discount_')
+            || str_starts_with($key, 'taxi_offer_');
     }
 
     /**

@@ -65,7 +65,7 @@ class EnsureAdminPasswordChanged
 
     private function isPasswordChangeAllowed(Request $request): bool
     {
-        if ($request->routeIs('admin.password.force.update', 'admin.logout')) {
+        if ($request->routeIs('admin.password.force.update', 'admin.profile.password', 'admin.logout')) {
             return true;
         }
 
@@ -73,6 +73,7 @@ class EnsureAdminPasswordChanged
 
         return in_array($path, [
             'admin/wachtwoord-wijzigen',
+            'admin/profile/password',
             'admin/logout',
         ], true);
     }

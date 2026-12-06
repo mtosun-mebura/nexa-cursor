@@ -27,6 +27,31 @@ class AdminLoginTest extends TestCase
     }
 
     #[Test]
+    public function admin_login_uses_platform_favicon_not_selected_tenant(): void
+    {
+        $company = \App\Models\Company::query()->create([
+            'name' => 'Taxi Royaal Favicon Test',
+            'is_active' => true,
+            'favicon_blob' => base64_encode('tenant-favicon-bytes'),
+            'favicon_mime_type' => 'image/png',
+        ]);
+
+        $html = $this->withSession(['selected_tenant' => $company->id])
+            ->get('/admin/login')
+            ->assertOk()
+            ->getContent();
+
+        $this->assertStringNotContainsString('/brand/company/'.$company->id.'/favicon', $html);
+        $this->assertStringNotContainsString('data:image/png;base64,'.base64_encode('tenant-favicon-bytes'), $html);
+        $this->assertTrue(
+            str_contains($html, 'images/nexa-x-logo.png')
+            || str_contains($html, '/file/')
+            || str_contains($html, 'rel="icon"'),
+            'Admin login must expose a platform favicon link'
+        );
+    }
+
+    #[Test]
     public function forgot_password_page_shows_nexa_logo_and_readable_success_status(): void
     {
         $this->withSession([

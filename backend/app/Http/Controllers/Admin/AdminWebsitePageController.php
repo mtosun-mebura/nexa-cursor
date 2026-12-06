@@ -3109,7 +3109,7 @@ class AdminWebsitePageController extends Controller
                 $data['title_font_size_px'] = $titleFontPx;
                 $data['subtitle_font_size_px'] = $subtitleFontPx;
                 // Behoud hero-afbeeldingen (atom-v2) ook als leeg, zodat "geen custom" = thema-default
-                $keepEmptyKeys = ['overlay', 'background_image_url', 'author_image_url', 'title_highlight_color', 'subtitle_color', 'text_bg_color'];
+                $keepEmptyKeys = ['overlay', 'background_image_url', 'background_image_url_dark', 'author_image_url', 'title_highlight_color', 'subtitle_color', 'text_bg_color'];
 
                 return array_filter($data, fn ($v, $k) => in_array($k, $keepEmptyKeys, true) ? true : $v !== '' && $v !== null, ARRAY_FILTER_USE_BOTH);
             case 'stats':

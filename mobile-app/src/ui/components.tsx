@@ -14,6 +14,7 @@ import { ColorPalette } from '../config';
 import { useThemeColors } from '../theme/ThemeContext';
 import { useOptionalDriverAccent } from '../theme/driverAccent';
 import { compactInputProps } from './androidText';
+import { numberPadDismissProps } from './KeyboardDismissAccessory';
 
 export function Screen({
   children,
@@ -65,6 +66,9 @@ export function Field({
   onClear,
   clearAccessibilityLabel,
   error,
+  inputAccessoryViewID,
+  headingIcon,
+  inputFontSize,
 }: {
   label: string;
   value: string;
@@ -92,10 +96,16 @@ export function Field({
   onClear?: () => void;
   clearAccessibilityLabel?: string;
   error?: string | null;
+  /** iOS: alleen zetten als je een eigen InputAccessoryView koppelt. */
+  inputAccessoryViewID?: string;
+  /** Oranje icoon vóór het label, als sectiekop. */
+  headingIcon?: React.ComponentProps<typeof Ionicons>['name'];
+  inputFontSize?: number;
 }) {
   const colors = useThemeColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const padDismiss = numberPadDismissProps(keyboardType);
 
   const showError = !!error;
   const showPasswordToggle = !!secureTextEntry;
@@ -150,10 +160,14 @@ export function Field({
         : autoComplete,
     textContentType: resolvedTextContentType,
     blurOnSubmit: !multiline,
-    returnKeyType,
+    returnKeyType: padDismiss.returnKeyType ?? returnKeyType,
     onSubmitEditing,
     multiline,
     textAlignVertical: (multiline ? 'top' : 'center') as 'top' | 'center',
+    ...(padDismiss.inputAccessoryViewButtonLabel
+      ? { inputAccessoryViewButtonLabel: padDismiss.inputAccessoryViewButtonLabel }
+      : {}),
+    ...(inputAccessoryViewID ? { inputAccessoryViewID } : {}),
   };
 
   const showClear = !!onClear && value.trim().length > 0;
@@ -161,7 +175,16 @@ export function Field({
 
   return (
     <View style={styles.field}>
-      <Text style={styles.label}>{label}</Text>
+      {label ? (
+        headingIcon ? (
+          <View style={styles.labelRow}>
+            <Ionicons name={headingIcon} size={20} color="#FF8A00" />
+            <Text style={styles.labelHeading}>{label}</Text>
+          </View>
+        ) : (
+          <Text style={styles.label}>{label}</Text>
+        )
+      ) : null}
       {useWrap ? (
         <View
           collapsable={false}
@@ -178,6 +201,7 @@ export function Field({
               styles.input,
               styles.inputInWrap,
               multiline && styles.inputMultiline,
+              inputFontSize ? { fontSize: inputFontSize } : null,
               (!!accessory || showClear) && styles.inputWithAccessory,
             ]}
           />
@@ -210,6 +234,7 @@ export function Field({
           style={[
             styles.input,
             multiline && styles.inputMultiline,
+            inputFontSize ? { fontSize: inputFontSize } : null,
             showError && styles.inputError,
           ]}
         />
@@ -325,6 +350,17 @@ function makeStyles(colors: ColorPalette) {
       marginBottom: 6,
       textTransform: 'uppercase',
       letterSpacing: 0.4,
+    },
+    labelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginBottom: 8,
+    },
+    labelHeading: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '800',
     },
     input: {
       borderWidth: 1,

@@ -19,6 +19,7 @@ import { useThemeColors } from '../theme/ThemeContext';
 import { AppearanceControls } from '../ui/AppearanceControls';
 import { AppPageHeader, APP_PAGE_TOP_INSET } from '../ui/AppPageHeader';
 import { useAndroidKeyboardOverlap } from '../ui/androidText';
+import { numberPadDismissProps } from '../ui/KeyboardDismissAccessory';
 import { useAndroidBackHandler } from '../ui/useAndroidBackHandler';
 import {
   ErrorText,
@@ -81,6 +82,7 @@ function CodeDigits({
           spellCheck={false}
           style={codeStyles.capture}
           accessibilityLabel={t("Code uit e-mail")}
+          {...numberPadDismissProps('number-pad')}
         />
       </View>
     </View>

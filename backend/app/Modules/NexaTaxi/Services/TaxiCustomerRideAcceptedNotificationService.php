@@ -401,7 +401,7 @@ class TaxiCustomerRideAcceptedNotificationService
     ): void {
         $rideId = (int) $ride->id;
 
-        // Marktplaats: status via de app. WhatsApp alleen bij een website-boeking.
+        // NEXA Suite: status-service kiest app-tijdlijn (native) of WhatsApp (website-boeking).
         if ($ride->isNexaSuiteBooking()) {
             app(TaxiCustomerRideStatusNotificationService::class)->notify(
                 $conn,

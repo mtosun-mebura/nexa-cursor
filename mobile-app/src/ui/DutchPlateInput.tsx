@@ -27,7 +27,8 @@ export function DutchPlateInput({
         placeholderTextColor="rgba(20,20,20,0.35)"
         style={styles.input}
         accessibilityLabel="Kenteken"
-        inputAccessoryViewID={inputAccessoryViewID}
+        returnKeyType="done"
+        {...(inputAccessoryViewID ? { inputAccessoryViewID } : {})}
       />
     </View>
   );

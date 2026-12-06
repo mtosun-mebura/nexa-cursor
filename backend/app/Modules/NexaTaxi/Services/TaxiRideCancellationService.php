@@ -218,14 +218,19 @@ class TaxiRideCancellationService
             return false;
         }
 
+        $base = $now
+            ? Carbon::parse($now)->timezone(ContractTransportTimezone::TIMEZONE)
+            : now(ContractTransportTimezone::TIMEZONE);
+
+        $giveUp = app(TaxiRideAuction::class)->giveUpAt($ride);
+        if ($giveUp && $giveUp->lte($base)) {
+            return true;
+        }
+
         $deadline = $this->searchDeadlineAt($ride);
         if (! $deadline) {
             return false;
         }
-
-        $base = $now
-            ? Carbon::parse($now)->timezone(ContractTransportTimezone::TIMEZONE)
-            : now(ContractTransportTimezone::TIMEZONE);
 
         return $deadline->lte($base);
     }

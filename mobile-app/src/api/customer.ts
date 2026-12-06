@@ -5,9 +5,12 @@ import { getLocale } from '../i18n';
 export type QuoteOffer = {
   id: string;
   price?: number;
+  old_price?: number | null;
   price_label?: string;
   label?: string;
   title?: string;
+  subtitle?: string;
+  service_class?: string;
 };
 
 export type QuoteResponse = {
@@ -28,6 +31,18 @@ export type QuoteResponse = {
   route?: {
     distance_meters?: number;
     duration_seconds?: number;
+  };
+  baggage?: {
+    units?: number;
+    car_max_units?: number;
+    van_upgrade?: boolean;
+    price_changed?: boolean;
+    blocks?: Array<{ id?: string; items: Array<{ key: string; qty: number }> }>;
+  };
+  vehicle?: {
+    car_max_passengers?: number;
+    passenger_price_changed?: boolean;
+    baggage_price_changed?: boolean;
   };
 };
 

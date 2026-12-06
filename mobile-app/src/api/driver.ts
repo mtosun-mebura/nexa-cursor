@@ -54,6 +54,8 @@ export type DriverVehicle = {
   type_label?: string | null;
   person_range?: string | null;
   person_range_label?: string | null;
+  service_class?: string | null;
+  service_class_label?: string | null;
   label?: string;
   photo_url?: string | null;
 };
@@ -444,6 +446,7 @@ export type DriverVehicleInput = {
   type: string;
   license_plate: string;
   person_range: string;
+  service_class?: string;
 };
 
 export function fetchDriverFleet(token: string) {

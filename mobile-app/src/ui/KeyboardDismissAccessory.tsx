@@ -6,16 +6,55 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Text,
+  TextInputProps,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { t } from '../i18n';
 import { useThemeColors } from '../theme/ThemeContext';
 
+/** Alleen nog voor speciale cases (bijv. voertuigformulier met eigen nativeIDs). */
+export const NEXA_KEYBOARD_DISMISS_ACCESSORY_ID = 'nexa-keyboard-dismiss';
+
+export function isKeyboardWithoutReturnKey(
+  keyboardType?: string | null,
+): boolean {
+  return (
+    keyboardType === 'number-pad' ||
+    keyboardType === 'phone-pad' ||
+    keyboardType === 'decimal-pad'
+  );
+}
+
 /**
- * iOS: InputAccessoryView boven het toetsenbord (één per nativeID, Fabric koppelt er maar één).
- * Android: balk direct boven het toetsenbord. Sluit de modal niet.
+ * iOS cijferpads hebben geen return-toets → native toolbar met "Klaar".
+ * Normale toetsenborden: niets (blauwe vink / return volstaat).
+ * Nooit een lege inputAccessoryViewID zetten — dat blokkeert de native Done-balk.
  */
-export function KeyboardDismissAccessory({ nativeIDs }: { nativeIDs: readonly string[] }) {
+export function numberPadDismissProps(
+  keyboardType?: string | null,
+): Pick<TextInputProps, 'inputAccessoryViewButtonLabel' | 'returnKeyType'> {
+  if (Platform.OS !== 'ios' || !isKeyboardWithoutReturnKey(keyboardType)) {
+    return {};
+  }
+  return {
+    inputAccessoryViewButtonLabel: t('Klaar'),
+    returnKeyType: 'done',
+  };
+}
+
+/**
+ * iOS: InputAccessoryView alleen als `nativeIDs` gezet zijn (zeldzaam).
+ * Android: balk boven het toetsenbord (geen Done op cijferpads).
+ */
+export function KeyboardDismissAccessory({
+  nativeIDs = [],
+  androidBar = true,
+}: {
+  nativeIDs?: readonly string[];
+  androidBar?: boolean;
+}) {
   const colors = useThemeColors();
   const keyboardTopRef = useRef<number | null>(null);
   const [androidBottom, setAndroidBottom] = useState<number | null>(null);
@@ -26,7 +65,7 @@ export function KeyboardDismissAccessory({ nativeIDs }: { nativeIDs: readonly st
   }, []);
 
   useEffect(() => {
-    if (Platform.OS === 'ios') return;
+    if (Platform.OS === 'ios' || !androidBar) return;
 
     const sync = () => {
       const top = keyboardTopRef.current;
@@ -53,24 +92,25 @@ export function KeyboardDismissAccessory({ nativeIDs }: { nativeIDs: readonly st
       hide.remove();
       dimensions.remove();
     };
-  }, []);
+  }, [androidBar]);
 
   const renderBar = () => (
     <View style={[styles.bar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
       <Pressable
         onPress={() => Keyboard.dismiss()}
         accessibilityRole="button"
-        accessibilityLabel="Toetsenbord verbergen"
+        accessibilityLabel={t('Toetsenbord verbergen')}
         hitSlop={8}
         style={styles.button}
       >
-        <Ionicons name="chevron-down" size={22} color={colors.text} />
+        <Text style={[styles.doneLabel, { color: colors.primary }]}>{t('Klaar')}</Text>
+        <Ionicons name="chevron-down" size={20} color={colors.primary} />
       </Pressable>
     </View>
   );
 
   if (Platform.OS === 'ios') {
-    if (!iosReady) return null;
+    if (!iosReady || nativeIDs.length === 0) return null;
     return (
       <>
         {nativeIDs.map((nativeID) => (
@@ -87,7 +127,7 @@ export function KeyboardDismissAccessory({ nativeIDs }: { nativeIDs: readonly st
     );
   }
 
-  if (androidBottom == null) return null;
+  if (!androidBar || androidBottom == null) return null;
 
   return (
     <View pointerEvents="box-none" style={[styles.androidWrap, { bottom: androidBottom }]}>
@@ -110,10 +150,16 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   button: {
-    width: 44,
     height: 44,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
+  },
+  doneLabel: {
+    fontSize: 16,
+    fontWeight: '700',
   },
   androidWrap: {
     position: 'absolute',

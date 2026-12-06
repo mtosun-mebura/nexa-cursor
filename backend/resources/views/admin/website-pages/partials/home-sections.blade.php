@@ -260,22 +260,40 @@
             </div>
             @else
             @if(($themeSlugForOrder ?? '') === 'modern')
-            {{-- Metronic thema: alleen achtergrond --}}
-            <div class="row-visibility-row">
-                <label class="block text-sm font-medium text-secondary-foreground mb-1">{{ __('Achtergrond banner') }}</label>
-                <p class="text-xs text-muted-foreground mb-2">{{ __('Afbeelding achter de hero. (Metronic thema)') }}</p>
-                <div class="flex flex-wrap items-stretch gap-3">
-                    <div class="shrink-0 flex flex-col items-center">
-                        <img alt="{{ __('Hero achtergrond') }}" id="hero-{{ $sectionKey }}-bg-preview" class="w-full max-w-[200px] max-h-24 object-cover border border-border rounded {{ !empty($sectionData['background_image_url']) ? '' : 'hidden' }}" src="{{ $imagePreviewUrl($sectionData['background_image_url'] ?? '') }}">
-                        <button type="button" class="image-remove-btn kt-btn kt-btn-xs kt-btn-ghost text-destructive mt-1 shadow hover:bg-destructive/10" data-url-input-id="hero-{{ $sectionKey }}-background_image_url" data-preview-id="hero-{{ $sectionKey }}-bg-preview" title="{{ __('Afbeelding verwijderen') }}" aria-label="{{ __('Afbeelding verwijderen') }}"><svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button>
+            {{-- Metronic thema: light + dark achtergrond --}}
+            <div class="row-visibility-row grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="min-w-0 flex flex-col gap-2">
+                    <label class="block text-sm font-medium text-secondary-foreground mb-0">{{ __('Achtergrond light mode') }}</label>
+                    <p class="text-xs text-muted-foreground mb-0">{{ __('Hero-afbeelding in light mode.') }}</p>
+                    <div class="flex flex-wrap items-stretch gap-3">
+                        <div class="shrink-0 flex flex-col items-center">
+                            <img alt="{{ __('Hero achtergrond light') }}" id="hero-{{ $sectionKey }}-bg-preview" class="w-full max-w-[200px] max-h-24 object-cover border border-border rounded {{ !empty($sectionData['background_image_url']) ? '' : 'hidden' }}" src="{{ $imagePreviewUrl($sectionData['background_image_url'] ?? '') }}">
+                            <button type="button" class="image-remove-btn kt-btn kt-btn-xs kt-btn-ghost text-destructive mt-1 shadow hover:bg-destructive/10" data-url-input-id="hero-{{ $sectionKey }}-background_image_url" data-preview-id="hero-{{ $sectionKey }}-bg-preview" title="{{ __('Afbeelding verwijderen') }}" aria-label="{{ __('Afbeelding verwijderen') }}"><svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button>
+                        </div>
+                        <div class="hero-image-upload-area flex flex-col items-center justify-center p-5 lg:p-7 border border-input rounded-xl border-dashed bg-muted/30" style="width: 500px; min-width: 500px; height: 130px;" data-section-key="{{ $sectionKey }}" data-field="background_image_url">
+                            <span class="text-xs text-muted-foreground text-center">{{ __('Klik of sleep afbeelding') }}</span>
+                            <span class="text-xs text-muted-foreground">{{ __('JPG, PNG, WebP (max. 5MB)') }}</span>
+                        </div>
                     </div>
-                    <div class="hero-image-upload-area flex flex-col items-center justify-center p-5 lg:p-7 border border-input rounded-xl border-dashed bg-muted/30" style="width: 500px; min-width: 500px; height: 130px;" data-section-key="{{ $sectionKey }}" data-field="background_image_url">
-                        <span class="text-xs text-muted-foreground text-center">{{ __('Klik of sleep afbeelding') }}</span>
-                        <span class="text-xs text-muted-foreground">{{ __('JPG, PNG, WebP (max. 5MB)') }}</span>
-                    </div>
+                    <input type="file" class="hero-image-file-input hidden" accept="image/jpeg,image/png,image/jpg,image/gif,image/webp" data-section-key="{{ $sectionKey }}" data-field="background_image_url">
+                    <input type="hidden" name="home_sections[{{ $sectionKey }}][background_image_url]" id="hero-{{ $sectionKey }}-background_image_url" value="{{ old('home_sections.'.$sectionKey.'.background_image_url', $sectionData['background_image_url'] ?? '') }}">
                 </div>
-                <input type="file" class="hero-image-file-input hidden" accept="image/jpeg,image/png,image/jpg,image/gif,image/webp" data-section-key="{{ $sectionKey }}" data-field="background_image_url">
-                <input type="hidden" name="home_sections[{{ $sectionKey }}][background_image_url]" id="hero-{{ $sectionKey }}-background_image_url" value="{{ old('home_sections.'.$sectionKey.'.background_image_url', $sectionData['background_image_url'] ?? '') }}">
+                <div class="min-w-0 flex flex-col gap-2">
+                    <label class="block text-sm font-medium text-secondary-foreground mb-0">{{ __('Achtergrond dark mode') }}</label>
+                    <p class="text-xs text-muted-foreground mb-0">{{ __('Hero-afbeelding in dark mode. Leeg = zelfde als light.') }}</p>
+                    <div class="flex flex-wrap items-stretch gap-3">
+                        <div class="shrink-0 flex flex-col items-center">
+                            <img alt="{{ __('Hero achtergrond dark') }}" id="hero-{{ $sectionKey }}-background_image_url_dark-preview" class="w-full max-w-[200px] max-h-24 object-cover border border-border rounded {{ !empty($sectionData['background_image_url_dark']) ? '' : 'hidden' }}" src="{{ $imagePreviewUrl($sectionData['background_image_url_dark'] ?? '') }}">
+                            <button type="button" class="image-remove-btn kt-btn kt-btn-xs kt-btn-ghost text-destructive mt-1 shadow hover:bg-destructive/10" data-url-input-id="hero-{{ $sectionKey }}-background_image_url_dark" data-preview-id="hero-{{ $sectionKey }}-background_image_url_dark-preview" title="{{ __('Afbeelding verwijderen') }}" aria-label="{{ __('Afbeelding verwijderen') }}"><svg class="w-4 h-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 01-2.244 2.077H8.084a2.25 2.25 0 01-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 00-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 013.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 00-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 00-7.5 0" /></svg></button>
+                        </div>
+                        <div class="hero-image-upload-area flex flex-col items-center justify-center p-5 lg:p-7 border border-input rounded-xl border-dashed bg-muted/30" style="width: 500px; min-width: 500px; height: 130px;" data-section-key="{{ $sectionKey }}" data-field="background_image_url_dark">
+                            <span class="text-xs text-muted-foreground text-center">{{ __('Klik of sleep afbeelding') }}</span>
+                            <span class="text-xs text-muted-foreground">{{ __('JPG, PNG, WebP (max. 5MB)') }}</span>
+                        </div>
+                    </div>
+                    <input type="file" class="hero-image-file-input hidden" accept="image/jpeg,image/png,image/jpg,image/gif,image/webp" data-section-key="{{ $sectionKey }}" data-field="background_image_url_dark">
+                    <input type="hidden" name="home_sections[{{ $sectionKey }}][background_image_url_dark]" id="hero-{{ $sectionKey }}-background_image_url_dark" value="{{ old('home_sections.'.$sectionKey.'.background_image_url_dark', $sectionData['background_image_url_dark'] ?? '') }}">
+                </div>
                 <input type="hidden" name="home_sections[{{ $sectionKey }}][author_image_url]" id="hero-{{ $sectionKey }}-author_image_url" value="{{ old('home_sections.'.$sectionKey.'.author_image_url', $sectionData['author_image_url'] ?? '') }}">
             </div>
             @else
@@ -1798,7 +1816,12 @@
             </div>
         </div>
     </div>
-    @elseif($sectionKey === 'component:taxi.boekingsmodule' || $sectionKey === 'component:taxiroyaal.boekingsmodule')
+    @elseif(in_array($sectionKey, [
+        'component:taxi.boekingsmodule',
+        'component:taxi.boekingsmodule_v2',
+        'component:taxi.algemene_boekingsmodule',
+        'component:taxiroyaal.boekingsmodule',
+    ], true))
             @php
                 $bookingData = app(\App\Services\NexaTaxiBookingPricingService::class)->mergeSectionConfig($sections[$sectionKey] ?? []);
                 $bookingVehicles = app(\App\Services\NexaTaxiVehicleDisplayService::class)->getVehiclesForSelect($websitePageCompanyIdForTaxiVehicles);
@@ -1821,6 +1844,36 @@
         </div>
         <div class="home-section-card-body kt-card-table p-4 space-y-4">
             <p class="text-sm text-muted-foreground">{{ __('Meerstaps wizard voor bagage, aanbiedingen, reisgegevens en contactgegevens. Prijsberekening gebruikt route-afstand/tijd via Google Maps.') }}</p>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 p-3 border border-border rounded-lg" data-panel-title="{{ __('App Store / Play Store') }}">
+                @php
+                    $bookingAppLinks = is_array($bookingData['app_links'] ?? null) ? $bookingData['app_links'] : [];
+                    $bookingAppLinksEnabled = (string) old(
+                        'home_sections.'.$sectionKey.'.app_links.enabled',
+                        ! empty($bookingAppLinks['enabled']) ? '1' : '0'
+                    ) === '1';
+                @endphp
+                <div class="lg:col-span-2">
+                    <p class="text-sm text-muted-foreground mb-0">{{ __('Knoppen boven de boekingsmodule. Lege URL = verborgen. Fallback: NEXA_APP_STORE_URL / NEXA_PLAY_STORE_URL in .env.') }}</p>
+                </div>
+                <div class="flex items-center gap-3 p-2 rounded-lg lg:col-span-2">
+                    <input type="hidden" name="home_sections[{{ $sectionKey }}][app_links][enabled]" value="0">
+                    <input type="checkbox" id="bookingsmodule-app-links-{{ $sectionKey }}" name="home_sections[{{ $sectionKey }}][app_links][enabled]" value="1" class="kt-switch kt-switch-sm" {{ $bookingAppLinksEnabled ? 'checked' : '' }}>
+                    <label for="bookingsmodule-app-links-{{ $sectionKey }}" class="text-sm text-muted-foreground cursor-pointer">{{ __('App-downloadknoppen tonen') }}</label>
+                </div>
+                <div>
+                    <label class="text-sm text-muted-foreground" for="booking-app-heading-{{ $sectionKey }}">{{ __('Koptekst boven knoppen') }}</label>
+                    <input type="text" id="booking-app-heading-{{ $sectionKey }}" class="kt-input mt-1 w-full text-sm" name="home_sections[{{ $sectionKey }}][app_links][heading]" value="{{ old('home_sections.'.$sectionKey.'.app_links.heading', $bookingAppLinks['heading'] ?? 'Download de Nexa Taxi-app') }}">
+                </div>
+                <div>
+                    <label class="text-sm text-muted-foreground" for="booking-app-store-{{ $sectionKey }}">{{ __('App Store-URL') }}</label>
+                    <input type="url" id="booking-app-store-{{ $sectionKey }}" class="kt-input mt-1 w-full text-sm" name="home_sections[{{ $sectionKey }}][app_links][app_store_url]" value="{{ old('home_sections.'.$sectionKey.'.app_links.app_store_url', $bookingAppLinks['app_store_url'] ?? '') }}" placeholder="https://apps.apple.com/…">
+                </div>
+                <div class="lg:col-span-2">
+                    <label class="text-sm text-muted-foreground" for="booking-play-store-{{ $sectionKey }}">{{ __('Google Play-URL') }}</label>
+                    <input type="url" id="booking-play-store-{{ $sectionKey }}" class="kt-input mt-1 w-full text-sm" name="home_sections[{{ $sectionKey }}][app_links][play_store_url]" value="{{ old('home_sections.'.$sectionKey.'.app_links.play_store_url', $bookingAppLinks['play_store_url'] ?? '') }}" placeholder="https://play.google.com/store/apps/…">
+                </div>
+            </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 p-3 border border-border rounded-lg" data-panel-title="{{ __('Uiterlijk & titel') }}">
                 <div><label class="text-sm text-muted-foreground">{{ __('Bloktitel') }}</label><input type="text" class="kt-input mt-1 w-full text-sm" name="home_sections[{{ $sectionKey }}][title]" value="{{ old('home_sections.'.$sectionKey.'.title', $bookingData['title'] ?? '') }}"></div>
@@ -1966,14 +2019,14 @@
 
             <div class="p-3 border border-border rounded-lg space-y-3">
                 <h4 class="text-sm font-medium">{{ __('Bagage → bus/van') }}</h4>
-                <p class="text-xs text-muted-foreground">{{ __('Personen bepalen de stoelen, koffers de kofferbak. Elke koffer telt als 1 stuk (handbagage niet). Meer stuks dan het maximum → bus/van.') }}</p>
+                <p class="text-xs text-muted-foreground">{{ __('Welke combinatie nog in een normale taxi past, stel je in bij het menu Bagage. Dat geldt voor alle tenants, de website en de app. Dit vinkje zet alleen de omzetting naar bus/van aan of uit.') }}</p>
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
                     <label class="inline-flex items-center gap-2 text-sm md:col-span-2 lg:col-span-4">
                         <input type="checkbox" class="kt-switch kt-switch-sm" name="home_sections[{{ $sectionKey }}][logic][baggage_van_upgrade_enabled]" value="1" {{ old('home_sections.'.$sectionKey.'.logic.baggage_van_upgrade_enabled', $bookingData['logic']['baggage_van_upgrade_enabled'] ?? true) ? 'checked' : '' }}>
                         {{ __('Automatisch bus/van bij te veel bagage') }}
                     </label>
                     <div>
-                        <label class="text-xs text-muted-foreground">{{ __('Max koffers auto') }}</label>
+                        <label class="text-xs text-muted-foreground">{{ __('Max eenheden auto') }}</label>
                         <input type="number" min="0" max="50" step="1" class="kt-input mt-1 w-full text-sm" name="home_sections[{{ $sectionKey }}][logic][baggage_car_max_units]" value="{{ old('home_sections.'.$sectionKey.'.logic.baggage_car_max_units', $bookingData['logic']['baggage_car_max_units'] ?? 4) }}">
                     </div>
                     <div>
@@ -2016,7 +2069,7 @@
                             </div>
                         </div>
                         <div><label class="text-xs">{{ __('Max') }}</label><input type="number" min="0" max="20" class="kt-input w-full text-sm" name="home_sections[{{ $sectionKey }}][baggage_items][{{ $i }}][max_qty]" value="{{ $row['max_qty'] ?? 4 }}"></div>
-                        <div><label class="text-xs">{{ __('Eenheden') }}</label><input type="number" min="0" max="10" step="0.5" class="kt-input w-full text-sm" name="home_sections[{{ $sectionKey }}][baggage_items][{{ $i }}][baggage_units]" value="{{ $row['baggage_units'] ?? 1 }}" title="{{ __('Niet gebruikt voor voertuigkeuze; die telt koffers per stuk') }}"></div>
+                        <div><label class="text-xs">{{ __('Eenheden') }}</label><input type="number" min="0" max="10" step="0.5" class="kt-input w-full text-sm" name="home_sections[{{ $sectionKey }}][baggage_items][{{ $i }}][baggage_units]" value="{{ $row['baggage_units'] ?? 1 }}" title="{{ __('Telt mee voor de kofferbak. 2 is één grote koffer, 0 is cabine.') }}"></div>
                         <div class="nexataxi-booking-item-remove-wrap"><button type="button" class="nexataxi-booking-item-remove kt-btn kt-btn-icon kt-btn-sm kt-btn-ghost text-destructive" title="{{ __('Verwijderen') }}" aria-label="{{ __('Verwijderen') }}"><i class="ki-filled ki-trash" aria-hidden="true"></i></button></div>
                     </div>
                     @endforeach

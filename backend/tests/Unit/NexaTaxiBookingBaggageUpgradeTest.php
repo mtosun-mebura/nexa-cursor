@@ -25,24 +25,37 @@ class NexaTaxiBookingBaggageUpgradeTest extends TestCase
         $this->assertSame('1-4', $context['person_range']);
     }
 
-    public function test_excess_baggage_upgrades_to_bus_range(): void
+    public function test_two_large_plus_hand_luggage_stay_in_a_car(): void
     {
         $config = $this->service()->getDefaultSectionConfig();
         $context = $this->service()->resolveBaggagePersonRangeContext($config, [
-            'baggage' => ['large' => 5],
+            'baggage' => ['large' => 2, 'hand' => 2],
+            'special_baggage' => [],
+        ], 2);
+
+        $this->assertSame(4.0, $context['baggage_units']);
+        $this->assertFalse($context['baggage_van_upgrade']);
+        $this->assertSame('1-4', $context['person_range']);
+    }
+
+    public function test_third_large_suitcase_upgrades_to_bus_range(): void
+    {
+        $config = $this->service()->getDefaultSectionConfig();
+        $context = $this->service()->resolveBaggagePersonRangeContext($config, [
+            'baggage' => ['large' => 3],
             'special_baggage' => [],
         ], 1);
 
-        $this->assertSame(5.0, $context['baggage_units']);
+        $this->assertSame(6.0, $context['baggage_units']);
         $this->assertTrue($context['baggage_van_upgrade']);
         $this->assertSame('5-8', $context['person_range']);
     }
 
-    public function test_three_passengers_with_three_large_and_one_small_stay_on_car_range(): void
+    public function test_one_large_and_two_small_stay_on_car_range(): void
     {
         $config = $this->service()->getDefaultSectionConfig();
         $context = $this->service()->resolveBaggagePersonRangeContext($config, [
-            'baggage' => ['large' => 3, 'small' => 1],
+            'baggage' => ['large' => 1, 'small' => 2],
             'special_baggage' => [],
         ], 3);
 
@@ -55,13 +68,43 @@ class NexaTaxiBookingBaggageUpgradeTest extends TestCase
     {
         $config = $this->service()->getDefaultSectionConfig();
         $context = $this->service()->resolveBaggagePersonRangeContext($config, [
-            'baggage' => ['large' => 4, 'hand' => 6],
+            'baggage' => ['large' => 2, 'hand' => 6],
             'special_baggage' => [],
         ], 1);
 
         $this->assertSame(4.0, $context['baggage_units']);
         $this->assertFalse($context['baggage_van_upgrade']);
         $this->assertSame('1-4', $context['person_range']);
+    }
+
+    public function test_winter_sport_fills_the_trunk_on_its_own(): void
+    {
+        $config = $this->service()->getDefaultSectionConfig();
+        $fits = $this->service()->resolveBaggagePersonRangeContext($config, [
+            'baggage' => [],
+            'special_baggage' => ['winter' => 1],
+        ], 1);
+        $withLarge = $this->service()->resolveBaggagePersonRangeContext($config, [
+            'baggage' => ['large' => 1],
+            'special_baggage' => ['winter' => 1],
+        ], 1);
+
+        $this->assertSame(4.0, $fits['baggage_units']);
+        $this->assertFalse($fits['baggage_van_upgrade']);
+        $this->assertSame(6.0, $withLarge['baggage_units']);
+        $this->assertTrue($withLarge['baggage_van_upgrade']);
+    }
+
+    public function test_folded_wheelchair_counts_as_one_large_suitcase(): void
+    {
+        $config = $this->service()->getDefaultSectionConfig();
+        $context = $this->service()->resolveBaggagePersonRangeContext($config, [
+            'baggage' => ['large' => 1],
+            'special_baggage' => ['wheelchair' => 1],
+        ], 1);
+
+        $this->assertSame(4.0, $context['baggage_units']);
+        $this->assertFalse($context['baggage_van_upgrade']);
     }
 
     public function test_upgrade_respects_disabled_setting(): void
@@ -78,7 +121,7 @@ class NexaTaxiBookingBaggageUpgradeTest extends TestCase
         $this->assertSame('1-4', $context['person_range']);
     }
 
-    public function test_passenger_range_still_wins_when_higher_than_baggage_upgrade(): void
+    public function test_passenger_range_stays_when_baggage_also_needs_a_van(): void
     {
         $config = $this->service()->getDefaultSectionConfig();
         $context = $this->service()->resolveBaggagePersonRangeContext($config, [
@@ -86,7 +129,7 @@ class NexaTaxiBookingBaggageUpgradeTest extends TestCase
             'special_baggage' => [],
         ], 6);
 
-        $this->assertFalse($context['baggage_van_upgrade']);
+        $this->assertTrue($context['baggage_van_upgrade']);
         $this->assertSame('5-8', $context['person_range']);
     }
 

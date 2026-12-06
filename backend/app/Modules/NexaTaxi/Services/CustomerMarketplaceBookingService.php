@@ -101,17 +101,29 @@ class CustomerMarketplaceBookingService
             $quoteInput,
             $settingsCompanyId > 0 ? $settingsCompanyId : null
         );
-        $offers = $quotes['offers'] ?? [];
-        if ($offers === []) {
+        $originalOffers = is_array($quotes['offers'] ?? null) ? $quotes['offers'] : [];
+        $selectedOfferId = isset($data['selected_offer_id']) ? (string) $data['selected_offer_id'] : '';
+        $selected = $selectedOfferId !== ''
+            ? collect($originalOffers)->firstWhere('id', $selectedOfferId)
+            : null;
+        if (! $selected) {
+            $quotes['offers'] = app(TaxiServiceClassOffers::class)->offers(
+                $quotes,
+                $sectionConfig,
+                $quoteInput,
+                $settingsCompanyId > 0 ? $settingsCompanyId : null,
+                $candidateIds
+            );
+            $offers = $quotes['offers'] ?? [];
+            $selected = $selectedOfferId !== ''
+                ? collect($offers)->firstWhere('id', $selectedOfferId)
+                : ($offers[0] ?? null);
+        }
+        if ($quotes['offers'] === []) {
             throw ValidationException::withMessages([
                 'passengers' => ['Geen passende aanbieding gevonden voor dit aantal personen.'],
             ]);
         }
-
-        $selectedOfferId = isset($data['selected_offer_id']) ? (string) $data['selected_offer_id'] : '';
-        $selected = $selectedOfferId !== ''
-            ? collect($offers)->firstWhere('id', $selectedOfferId)
-            : ($offers[0] ?? null);
         if (! $selected) {
             throw ValidationException::withMessages([
                 'selected_offer_id' => ['De geselecteerde aanbieding is niet meer geldig.'],
@@ -177,6 +189,11 @@ class CustomerMarketplaceBookingService
                 'app' => 'customer',
             ],
             'pricing' => $quotes,
+            'service_class' => $selected['service_class'] ?? null,
+            'auction' => app(TaxiRideAuction::class)->openingPayload(
+                (float) ($selected['price'] ?? 0),
+                $settingsCompanyId > 0 ? $settingsCompanyId : null
+            ),
         ];
         $pickupPlace = RidePlaceName::distinct($data['pickup_place_name'] ?? null, $data['pickup_address'] ?? '');
         $dropoffPlace = RidePlaceName::distinct($data['dropoff_place_name'] ?? null, $data['dropoff_address'] ?? '');
@@ -385,7 +402,7 @@ class CustomerMarketplaceBookingService
                 ?? $this->nearestResolver->nearestByHeadquarters($lat, $lng, null);
             $nearestCompanyId = $hq ? (int) $hq['company']->id : 0;
         }
-        $quotes = $this->pricing->buildQuotes($sectionConfig, [
+        $quoteInput = [
             'distance_meters' => (int) $data['distance_meters'],
             'duration_seconds' => (int) $data['duration_seconds'],
             'passengers' => (int) $data['passengers'],
@@ -397,13 +414,55 @@ class CustomerMarketplaceBookingService
             'pickup_lng' => $lng,
             'baggage' => $this->normalizeBaggageMap($data['baggage'] ?? []),
             'special_baggage' => $this->normalizeBaggageMap($data['special_baggage'] ?? []),
-        ], $nearestCompanyId > 0 ? $nearestCompanyId : null);
+        ];
+        $companyId = $nearestCompanyId > 0 ? $nearestCompanyId : null;
+        $quotes = $this->pricing->buildQuotes($sectionConfig, $quoteInput, $companyId);
+        $classOffers = app(TaxiServiceClassOffers::class)->offers(
+            $quotes,
+            $sectionConfig,
+            $quoteInput,
+            $companyId,
+            $candidateIds
+        );
+        $vanUpgrade = (bool) ($quotes['baggage_van_upgrade'] ?? false);
+        $carMaxPassengers = 4;
+        $passengersNow = (int) $quoteInput['passengers'];
+        $plainConfig = $sectionConfig;
+        $plainLogic = is_array($sectionConfig['logic'] ?? null) ? $sectionConfig['logic'] : [];
+        $plainLogic['baggage_van_upgrade_enabled'] = false;
+        $plainConfig['logic'] = $plainLogic;
+        $needsPlainQuote = $vanUpgrade || $passengersNow > $carMaxPassengers;
+        $plain = $needsPlainQuote
+            ? $this->pricing->buildQuotes($plainConfig, $quoteInput, $companyId)
+            : null;
+        $offerPrice = static function (?array $built): ?float {
+            $offer = is_array($built) ? ($built['offers'][0] ?? null) : null;
+            if (! is_array($offer) || ! is_numeric($offer['price'] ?? null)) {
+                return null;
+            }
+
+            return (float) $offer['price'];
+        };
+        $actualPrice = $offerPrice($quotes);
+        $plainPrice = $offerPrice($plain);
+        $priceChanged = $vanUpgrade
+            && $actualPrice !== null
+            && $plainPrice !== null
+            && abs($actualPrice - $plainPrice) >= 0.01;
+        $passengerPriceChanged = false;
+        if ($passengersNow > $carMaxPassengers && $plainPrice !== null) {
+            $cappedInput = $quoteInput;
+            $cappedInput['passengers'] = $carMaxPassengers;
+            $capped = $this->pricing->buildQuotes($plainConfig, $cappedInput, $companyId);
+            $cappedPrice = $offerPrice($capped);
+            $passengerPriceChanged = $cappedPrice !== null && abs($plainPrice - $cappedPrice) >= 0.01;
+        }
 
         $paymentOptions = app(TaxiDispatchSettingsService::class)->paymentOptionsForMarketplace();
         $taxiAvailable = $candidateIds !== [];
 
         return [
-            'offers' => array_values($quotes['offers'] ?? []),
+            'offers' => $classOffers,
             'marketplace' => [
                 'radius_km' => $radiusKm,
                 'candidate_count' => count($candidateIds),
@@ -423,6 +482,18 @@ class CustomerMarketplaceBookingService
             'route' => [
                 'distance_meters' => (int) $data['distance_meters'],
                 'duration_seconds' => (int) $data['duration_seconds'],
+            ],
+            'baggage' => [
+                'units' => (float) ($quotes['baggage_units'] ?? 0),
+                'car_max_units' => (int) ($quotes['baggage_car_max_units'] ?? 0),
+                'van_upgrade' => $vanUpgrade,
+                'price_changed' => $priceChanged,
+                'blocks' => app(\App\Modules\NexaTaxi\Services\TaxiBaggageFitRules::class)->blocks(),
+            ],
+            'vehicle' => [
+                'car_max_passengers' => $carMaxPassengers,
+                'passenger_price_changed' => $passengerPriceChanged,
+                'baggage_price_changed' => $priceChanged,
             ],
         ];
     }

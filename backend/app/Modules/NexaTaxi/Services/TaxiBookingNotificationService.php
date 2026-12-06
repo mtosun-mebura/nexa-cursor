@@ -216,7 +216,8 @@ class TaxiBookingNotificationService
     ): void {
         $rideId = (int) $ride->id;
 
-        if ($ride->isNexaSuiteBooking()) {
+        // Native app: status/bevestiging in de app. Website-marktplaats: wel WhatsApp-bevestiging.
+        if ($ride->isCustomerAppMarketplaceBooking()) {
             $this->notificationLogs->record(
                 $conn,
                 $rideId,
@@ -225,7 +226,7 @@ class TaxiBookingNotificationService
                 (string) ($ride->customer_name ?: 'Klant'),
                 trim((string) ($ride->customer_phone ?? '')) ?: null,
                 null,
-                self::LOG_CONTEXT_CUSTOMER_BOOKING.': Marktplaats-rit gaat via de app, niet via WhatsApp.'
+                self::LOG_CONTEXT_CUSTOMER_BOOKING.': App-boeking: bevestiging via de app, niet via WhatsApp.'
             );
 
             return;

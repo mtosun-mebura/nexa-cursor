@@ -981,6 +981,7 @@ class NexaSuiteMarketplaceTest extends TestCase
         $this->mock(NexaTaxiBookingPricingService::class, function ($mock): void {
             $mock->shouldReceive('getDefaultSectionConfig')->andReturn(['logic' => []]);
             $mock->shouldReceive('buildQuotes')->andReturn(['offers' => [['id' => 'offer-1', 'price' => 20.0]]]);
+            $mock->shouldReceive('baseFareForPersonRange')->andReturn(20.0);
         });
 
         return app(CustomerMarketplaceBookingService::class)->quote([

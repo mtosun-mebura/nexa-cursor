@@ -39,8 +39,8 @@ class TaxiCustomerRideStatusNotificationService
             $ride = $ride->fresh() ?? $ride;
         }
 
-        // Marktplaats loopt via de klant-app. WhatsApp blijft voor website-boekingen.
-        if ($ride->isNexaSuiteBooking()) {
+        // Native app-marktplaats: status in de app. Website-boekingen krijgen WhatsApp (+ e-mail elders).
+        if ($ride->isCustomerAppMarketplaceBooking()) {
             $customLabel = trim((string) ($context['status_label'] ?? ''));
             $this->recordAppStatus($conn, $ride, $event, $customLabel !== '' ? $customLabel : null);
 

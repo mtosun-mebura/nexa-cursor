@@ -135,6 +135,7 @@ class VehicleController extends Controller
         $this->authorizeOrPermission('vehicles.create');
 
         $conn = $this->moduleConnection();
+        \App\Modules\NexaTaxi\Support\TaxiServiceClassSchema::ensure($conn);
         $user = auth()->user();
 
         if ($user->hasRole('super-admin')) {
@@ -160,6 +161,7 @@ class VehicleController extends Controller
             'type' => 'required|in:car,van,bus',
             'license_plate' => 'required|string|max:20',
             'person_range' => ['required', Rule::in($personRanges)],
+            'service_class' => ['nullable', Rule::in(array_keys(\App\Modules\NexaTaxi\Support\TaxiServiceClass::labels()))],
             'active' => 'boolean',
             'base_fare' => 'nullable|numeric|min:0',
             'price_per_km' => 'nullable|numeric|min:0',
@@ -224,6 +226,7 @@ class VehicleController extends Controller
         $this->ensureCanAccess($vehicle);
 
         $conn = $this->moduleConnection();
+        \App\Modules\NexaTaxi\Support\TaxiServiceClassSchema::ensure($conn);
         $user = auth()->user();
 
         if ($user->hasRole('super-admin')) {
@@ -254,6 +257,7 @@ class VehicleController extends Controller
             'type' => 'required|in:car,van,bus',
             'license_plate' => 'required|string|max:20',
             'person_range' => ['required', Rule::in($personRanges)],
+            'service_class' => ['nullable', Rule::in(array_keys(\App\Modules\NexaTaxi\Support\TaxiServiceClass::labels()))],
             'active' => 'boolean',
             'base_fare' => 'nullable|numeric|min:0',
             'price_per_km' => 'nullable|numeric|min:0',

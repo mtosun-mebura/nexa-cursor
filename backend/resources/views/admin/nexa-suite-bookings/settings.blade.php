@@ -231,12 +231,15 @@
                                     <div class="pt-4">
                                         <button type="submit"
                                                 form="nexa-public-host-pay-{{ $publicHostRow['id'] }}"
-                                                class="kt-btn kt-btn-sm {{ $publicHostRow['payments'] ? 'kt-btn-primary' : 'kt-btn-outline' }}"
+                                                class="kt-btn kt-btn-sm {{ $publicHostRow['payments'] ? 'nexa-host-pay-selected' : 'kt-btn-outline' }}"
+                                                @if($publicHostRow['payments']) style="background-color:#10b981;border-color:#10b981;color:#fff;" @endif
                                                 aria-pressed="{{ $publicHostRow['payments'] ? 'true' : 'false' }}">
                                             @if($publicHostRow['payments'])
                                                 <i class="ki-filled ki-check me-2"></i>
+                                                {{ __('Geselecteerd voor betalingen') }}
+                                            @else
+                                                {{ __('Gebruik voor betalingen') }}
                                             @endif
-                                            {{ __('Gebruik voor betalingen') }}
                                         </button>
                                     </div>
                                 </div>

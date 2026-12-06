@@ -16,6 +16,7 @@ use App\Modules\NexaTaxi\Services\RideDispatchService;
 use App\Modules\NexaTaxi\Services\TaxiDispatchSettingsService;
 use App\Modules\NexaTaxi\Services\TaxiNetworkPartnershipService;
 use App\Modules\NexaTaxi\Services\TaxiPickupProposalService;
+use App\Modules\NexaTaxi\Services\TaxiRideAuction;
 use App\Modules\NexaTaxi\Services\TaxiRideCancellationService;
 use App\Modules\NexaTaxi\Services\TaxiRidePaymentService;
 use App\Modules\NexaTaxi\Support\TaxiDispatchSchema;
@@ -362,6 +363,10 @@ class DriverDispatchController extends Controller
                 'message' => collect($e->errors())->flatten()->first() ?: 'Kan rit niet accepteren.',
                 'errors' => $e->errors(),
             ], 409);
+        }
+
+        if (! empty($result['ride'])) {
+            $result['ride'] = app(TaxiRideAuction::class)->lockAcceptedAmount($conn, $result['ride']);
         }
 
         $proposed = ! empty($result['pickup_proposed']);

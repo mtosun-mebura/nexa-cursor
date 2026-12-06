@@ -68,6 +68,7 @@ export function PickupAtField({
   error,
   embedded = false,
   variant = 'default',
+  onTimingChange,
 }: {
   value: Date;
   onChange: (next: Date) => void;
@@ -76,6 +77,8 @@ export function PickupAtField({
   embedded?: boolean;
   /** `nexa` = Nu/Later segment volgens app-design-map 04_controleer_rit. */
   variant?: 'default' | 'nexa';
+  /** Nu of een gekozen moment, zodat de samenvatting dezelfde keuze toont. */
+  onTimingChange?: (mode: 'now' | 'later') => void;
 }) {
   const { colors, colorScheme } = useTheme();
   const light = colorScheme === 'light';
@@ -169,7 +172,10 @@ export function PickupAtField({
 
   function confirm() {
     onChange(clampToFuture(draft));
-    if (variant === 'nexa') setNexaMode('later');
+    if (variant === 'nexa') {
+      setNexaMode('later');
+      onTimingChange?.('later');
+    }
     setOpen(false);
   }
 
@@ -316,9 +322,7 @@ export function PickupAtField({
       <>
         <NexaGlowCard contentStyle={{ padding: 14 }}>
           <View style={nexaPick.header}>
-            <View style={nexaPick.headerIcon}>
-              <Ionicons name="calendar" size={16} color={nexaTheme.color.orangeHot} />
-            </View>
+            <Ionicons name="calendar" size={20} color={nexaTheme.color.orangeHot} />
             <Text style={[nexaPick.headerTitle, { color: nexaSurfaceText(light) }]}>
               {t('Ophaaltijd')}
             </Text>
@@ -327,6 +331,7 @@ export function PickupAtField({
             <Pressable
               onPress={() => {
                 setNexaMode('now');
+                onTimingChange?.('now');
                 onChange(defaultPickupDate(10));
               }}
               style={[nexaPick.seg, isNowMode && nexaPick.segActiveWrap]}
@@ -359,6 +364,7 @@ export function PickupAtField({
             <Pressable
               onPress={() => {
                 setNexaMode('later');
+                onTimingChange?.('later');
                 setOpen(true);
               }}
               style={[nexaPick.seg, !isNowMode && nexaPick.segActiveWrap]}
@@ -440,16 +446,9 @@ const nexaPick = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
     marginBottom: 12,
-  },
-  headerIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,137,0,0.15)',
   },
   headerTitle: {
     fontSize: 15,
