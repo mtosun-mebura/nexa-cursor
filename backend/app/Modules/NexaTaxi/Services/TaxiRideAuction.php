@@ -45,7 +45,7 @@ class TaxiRideAuction
             return false;
         }
 
-        return $this->payload($ride) !== null || ($ride->isNexaSuiteBooking() && (float) ($ride->quoted_price ?? 0) >= 0.01);
+        return $this->payload($ride) !== null;
     }
 
     public function driverAmount(RideRequest $ride, ?CarbonInterface $now = null): ?float
@@ -56,17 +56,7 @@ class TaxiRideAuction
 
         $payload = $this->payload($ride);
         if ($payload === null) {
-            if (! $ride->isNexaSuiteBooking()) {
-                return null;
-            }
-            $customer = (float) ($ride->quoted_price ?? $ride->final_price ?? 0);
-            if ($customer < 0.01) {
-                return null;
-            }
-            $payload = [
-                'customer_price' => $customer,
-                'started_at' => ($ride->created_at ?? now())->toIso8601String(),
-            ];
+            return null;
         }
 
         $accepted = $payload['accepted_amount'] ?? null;
@@ -127,14 +117,14 @@ class TaxiRideAuction
 
     public function giveUpAt(RideRequest $ride): ?CarbonInterface
     {
-        if ($ride->isContractRide() || ! $ride->isNexaSuiteBooking()) {
-            return null;
-        }
-        if ($ride->driver_id) {
+        if ($ride->isContractRide() || ! $ride->isNexaSuiteBooking() || $ride->driver_id) {
             return null;
         }
 
-        $payload = $this->payload($ride) ?? [];
+        $payload = $this->payload($ride);
+        if ($payload === null) {
+            return null;
+        }
         $minutes = max(1, (int) ($payload['give_up_minutes'] ?? TaxiOfferSettings::AUCTION_GIVE_UP_MINUTES));
 
         return $this->startedAt($payload, $ride)->copy()->addMinutes($minutes);
@@ -143,7 +133,7 @@ class TaxiRideAuction
     /** Seconden tot de volgende stap, of null als de veiling stilstaat (normale aanbiedtijd). */
     public function offerTtlSeconds(RideRequest $ride): ?int
     {
-        if (! $ride->isNexaSuiteBooking() || $ride->isContractRide() || $ride->driver_id) {
+        if (! $ride->isNexaSuiteBooking() || $ride->isContractRide() || $ride->driver_id || $this->payload($ride) === null) {
             return null;
         }
 

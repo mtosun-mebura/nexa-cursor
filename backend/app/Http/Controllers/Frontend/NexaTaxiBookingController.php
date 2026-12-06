@@ -1031,6 +1031,7 @@ class NexaTaxiBookingController extends Controller
         $poiLooksLikeStreet = $poiName === ''
             || strcasecmp($poiName, $street) === 0
             || strcasecmp($poiName, $streetPart) === 0
+            || ($number !== '' && strcasecmp($poiName, $number) === 0)
             || ($streetPart !== '' && str_starts_with(mb_strtolower($poiName), mb_strtolower($streetPart)));
 
         if ($category === 'railway' || in_array($placeType, ['station', 'halt'], true)) {

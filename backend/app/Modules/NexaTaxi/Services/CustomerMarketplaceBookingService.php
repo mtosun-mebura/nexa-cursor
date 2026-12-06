@@ -101,24 +101,29 @@ class CustomerMarketplaceBookingService
             $quoteInput,
             $settingsCompanyId > 0 ? $settingsCompanyId : null
         );
-        $quotes['offers'] = app(TaxiServiceClassOffers::class)->offers(
-            $quotes,
-            $sectionConfig,
-            $quoteInput,
-            $settingsCompanyId > 0 ? $settingsCompanyId : null,
-            $candidateIds
-        );
-        $offers = $quotes['offers'] ?? [];
-        if ($offers === []) {
+        $originalOffers = is_array($quotes['offers'] ?? null) ? $quotes['offers'] : [];
+        $selectedOfferId = isset($data['selected_offer_id']) ? (string) $data['selected_offer_id'] : '';
+        $selected = $selectedOfferId !== ''
+            ? collect($originalOffers)->firstWhere('id', $selectedOfferId)
+            : null;
+        if (! $selected) {
+            $quotes['offers'] = app(TaxiServiceClassOffers::class)->offers(
+                $quotes,
+                $sectionConfig,
+                $quoteInput,
+                $settingsCompanyId > 0 ? $settingsCompanyId : null,
+                $candidateIds
+            );
+            $offers = $quotes['offers'] ?? [];
+            $selected = $selectedOfferId !== ''
+                ? collect($offers)->firstWhere('id', $selectedOfferId)
+                : ($offers[0] ?? null);
+        }
+        if ($quotes['offers'] === []) {
             throw ValidationException::withMessages([
                 'passengers' => ['Geen passende aanbieding gevonden voor dit aantal personen.'],
             ]);
         }
-
-        $selectedOfferId = isset($data['selected_offer_id']) ? (string) $data['selected_offer_id'] : '';
-        $selected = $selectedOfferId !== ''
-            ? collect($offers)->firstWhere('id', $selectedOfferId)
-            : ($offers[0] ?? null);
         if (! $selected) {
             throw ValidationException::withMessages([
                 'selected_offer_id' => ['De geselecteerde aanbieding is niet meer geldig.'],
