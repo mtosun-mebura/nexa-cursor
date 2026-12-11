@@ -35,7 +35,6 @@ type Props = {
   greetingName?: string | null;
   /** Terugkerende klant (naam / rittenhistorie). */
   isReturning?: boolean;
-  onBack?: () => void;
   onBook: () => void;
   onRides: () => void;
   onAccount: () => void;
@@ -50,7 +49,6 @@ type Props = {
 export function NexaHomeScreen({
   greetingName,
   isReturning = false,
-  onBack,
   onBook,
   onRides,
   onAccount,
@@ -278,23 +276,7 @@ export function NexaHomeScreen({
           pointerEvents="box-none"
         >
           <View style={nexaHeroChromeRow}>
-            <View style={nexaHeroSideSlot}>
-              {onBack ? (
-                <Pressable
-                  onPress={onBack}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Naar startpagina')}
-                  style={[styles.homeBtn, light && styles.homeBtnLight]}
-                >
-                  <Ionicons
-                    name="home-outline"
-                    size={24}
-                    color={light ? theme.color.ink : '#FFFFFF'}
-                  />
-                </Pressable>
-              ) : null}
-            </View>
+            <View style={nexaHeroSideSlot} />
             <View style={styles.logoCenter}>
               <AppBrandLogo bare />
             </View>
@@ -366,16 +348,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  homeBtn: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-  },
-  homeBtnLight: {
-    backgroundColor: 'transparent',
   },
   heroBlock: {
     marginHorizontal: -12,

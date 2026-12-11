@@ -10,8 +10,12 @@ use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
 
 /**
- * Klantprijs blijft staan. Chauffeurs zien een lager startbedrag dat
- * elke stap omhoog gaat, nooit dichter dan €50 bij wat de klant betaalt.
+ * Klantprijs blijft staan. Chauffeurs zien een lager startbedrag
+ * (auction_open_percent is hun aandeel van die prijs) dat elke
+ * auction_step_minutes omhoog gaat met auction_step_euro.
+ * Onder €40 krimpt de platformkorting mee. Het stijgen stopt bij
+ * klantprijs min €50 zodra dat plafond nog boven het startbedrag ligt,
+ * anders bij de klantprijs. Nooit €0 als de klant meer dan 0 betaalde.
  * Na een half uur stopt het stijgen en geldt de normale wacht/annuleer-vraag.
  */
 class TaxiRideAuction
@@ -64,7 +68,7 @@ class TaxiRideAuction
             return round((float) $accepted, 2);
         }
 
-        $customer = (float) ($payload['customer_price'] ?? $ride->quoted_price ?? 0);
+        $customer = $this->customerPrice($payload, $ride);
         if ($customer < 0.01) {
             return null;
         }
@@ -98,21 +102,73 @@ class TaxiRideAuction
         float $margin,
         int $giveUpMinutes
     ): float {
-        $ceiling = round(max(0, $customerPrice - $margin), 2);
-        $opening = round($customerPrice * (max(1, min(100, $openPercent)) / 100), 2);
-        if ($opening > $ceiling) {
-            $opening = $ceiling;
+        $customer = round(max(0, $customerPrice), 2);
+        if ($customer < 0.01) {
+            return 0.0;
         }
-        if ($opening < 0) {
-            $opening = 0;
-        }
+
+        $opening = self::openingDriverAmount($customer, $openPercent);
+        $marginCeiling = round($customer - max(0, $margin), 2);
+        // €50-marge stopt het stijgen alleen als dat plafond nog boven het
+        // realistische startbedrag ligt. Anders zou een rit onder €50 op €0 uitkomen.
+        $ceiling = ($marginCeiling >= $opening) ? min($customer, $marginCeiling) : $customer;
 
         $elapsedMinutes = max(0, $startedAt->diffInMinutes($now, false));
         $cappedMinutes = min($elapsedMinutes, max(0, $giveUpMinutes));
         $steps = $stepMinutes > 0 ? intdiv((int) $cappedMinutes, $stepMinutes) : 0;
         $amount = round($opening + ($steps * max(0, $stepEuro)), 2);
+        $amount = min($ceiling, max($opening, $amount));
 
-        return min($ceiling, max(0, $amount));
+        return round($amount, 2);
+    }
+
+    /**
+     * auction_open_percent is het startaandeel van de chauffeur (58% van €260 ≈ €150),
+     * geen platformkorting. De korting is 100 - percent en krimpt onder €40:
+     * effectiveCut = configuredCut * min(1, customer / 40).
+     * Minimaal €0,50 zolang de klant minstens dat betaalde, nooit boven de klantprijs.
+     */
+    public static function openingDriverAmount(float $customerPrice, int $openPercent): float
+    {
+        $customer = round(max(0, $customerPrice), 2);
+        if ($customer < 0.01) {
+            return 0.0;
+        }
+
+        $share = max(1, min(100, $openPercent));
+        $configuredCut = 100 - $share;
+        $effectiveCut = $configuredCut * min(1.0, $customer / 40);
+        $amount = round($customer * (1 - ($effectiveCut / 100)), 2);
+        if ($amount < 0.50) {
+            $amount = 0.50;
+        }
+        if ($amount > $customer) {
+            $amount = $customer;
+        }
+
+        return round(max(0.01, $amount), 2);
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function customerPrice(array $payload, RideRequest $ride): float
+    {
+        $candidates = [
+            $payload['customer_price'] ?? null,
+            $ride->quoted_price,
+            $ride->final_price,
+        ];
+        $selected = is_array($ride->selected_offer_payload) ? $ride->selected_offer_payload : [];
+        $candidates[] = $selected['price'] ?? null;
+
+        foreach ($candidates as $candidate) {
+            if (is_numeric($candidate) && (float) $candidate >= 0.01) {
+                return round((float) $candidate, 2);
+            }
+        }
+
+        return 0.0;
     }
 
     public function giveUpAt(RideRequest $ride): ?CarbonInterface

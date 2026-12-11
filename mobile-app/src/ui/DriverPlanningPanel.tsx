@@ -15,7 +15,6 @@ import {
   PlanningDay,
   PlanningRide,
   driverPriceDisplay,
-  driverShareFromFee,
   fetchDriverPlanningWeek,
   rideChannelLabel,
 } from '../api/driver';
@@ -23,6 +22,7 @@ import { ApiError } from '../api/client';
 import { ColorPalette } from '../config';
 import { formatEuroNl } from '../geo/route';
 import { ErrorText } from './components';
+import { APP_CHROME_PAD_H } from './appChrome';
 import { ScreenHeader } from './ScreenHeader';
 import { hexAlpha, useDriverAccent } from '../theme/driverAccent';
 import { useThemeColors } from '../theme/ThemeContext';
@@ -364,17 +364,8 @@ function DayRides({
           fee: ride.fee_breakdown,
         });
         const primaryPrice = prices.primary != null ? formatEuroNl(prices.primary) : null;
-        const customerPrice = prices.customerPays != null ? formatEuroNl(prices.customerPays) : null;
         const pickup = splitAddress(ride.pickup_address);
         const dropoff = splitAddress(ride.dropoff_address);
-        const fee = ride.fee_breakdown;
-        const driverShare = driverShareFromFee(fee);
-        const showFee =
-          !!fee &&
-          (fee.customer_pays != null ||
-            !!fee.owner_name ||
-            !!fee.executor_name ||
-            fee.nexa_fee != null);
         return (
           <Pressable
             key={ride.id}
@@ -423,29 +414,6 @@ function DayRides({
                   <Text style={styles.rideStopMain}>{dropoff.main}</Text>
                   {dropoff.sub ? <Text style={styles.rideStopSub}>{dropoff.sub}</Text> : null}
                 </View>
-                {showFee && fee ? (
-                  <View style={styles.rideFeeBox}>
-                    <View style={styles.rideFeeRow}>
-                      <Text style={styles.rideFeeLabel}>{t("Klant betaalt")}</Text>
-                      <Text style={styles.rideFeeValue}>
-                        {fee.customer_pays != null ? formatEuroNl(Number(fee.customer_pays)) : '—'}
-                      </Text>
-                    </View>
-                    <View style={styles.rideFeeRow}>
-                      <Text style={styles.rideFeeLabel}>{t("NEXA fee")}</Text>
-                      <Text style={styles.rideFeeValue}>
-                        {fee.nexa_fee != null ? formatEuroNl(Number(fee.nexa_fee)) : '—'}
-                        {fee.nexa_fee_percent != null ? ` (${fee.nexa_fee_percent}%)` : ''}
-                      </Text>
-                    </View>
-                    <View style={styles.rideFeeRow}>
-                      <Text style={styles.rideFeeLabel}>{t("Chauffeur")}</Text>
-                      <Text style={styles.rideFeeValue}>
-                        {driverShare != null ? formatEuroNl(driverShare) : '—'}
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
               </View>
             ) : (
               <Text style={styles.rideRoute}>
@@ -467,9 +435,6 @@ function DayRides({
                   <Text style={[styles.ridePrice, isCompleted && styles.ridePriceCompleted]}>
                     {primaryPrice}
                   </Text>
-                  {customerPrice ? (
-                    <Text style={styles.rideCustomerPays}>klant {customerPrice}</Text>
-                  ) : null}
                 </View>
               ) : null}
             </View>
@@ -483,7 +448,7 @@ function DayRides({
 function makeStyles(colors: ColorPalette, accentHex: string) {
   return StyleSheet.create({
     scroll: {
-      paddingHorizontal: 20,
+      paddingHorizontal: APP_CHROME_PAD_H,
       paddingTop: 4,
       paddingBottom: 24,
     },

@@ -4,7 +4,6 @@ import {
   Linking,
   Pressable,
   ScrollView,
-  Platform,
   StatusBar,
   StyleSheet,
   Text,
@@ -17,8 +16,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppModal } from '../ui/AppModal';
 import { GhostButton } from '../ui/components';
 import { useI18n, t } from '../i18n';
-import { useThemeColors } from '../theme/ThemeContext';
+import { NexaGlowCard } from '../customer/bookingRedesign/NexaGlowCard';
+import { NexaScreenBackdrop } from '../customer/bookingRedesign/NexaScreenBackdrop';
+import { nexaBookingTheme as theme } from '../customer/bookingRedesign/theme';
+import { useTheme, useThemeColors } from '../theme/ThemeContext';
 import { AppearanceControls } from '../ui/AppearanceControls';
+import { APP_CHROME_HEIGHT } from '../ui/appChrome';
 import { AppPageHeader } from '../ui/AppPageHeader';
 import { fitLineFontProps } from '../ui/androidText';
 
@@ -26,7 +29,6 @@ const HELP_EMAIL = 'info@nexasuite.nl';
 const HELP_SUBJECT = 'Help bij de NEXA Taxi app';
 const HELP_URL = `mailto:${HELP_EMAIL}?subject=${encodeURIComponent(HELP_SUBJECT)}`;
 
-const mapHeader = require('../../assets/map-header-background.png');
 const bookingArt = require('../../assets/taxi-booking-background.png');
 
 export function WelcomeScreen({
@@ -39,13 +41,18 @@ export function WelcomeScreen({
   onMarketplaceRegister: () => void;
 }) {
   const colors = useThemeColors();
+  const { colorScheme } = useTheme();
+  const light = colorScheme === 'light';
   useI18n();
   const insets = useSafeAreaInsets();
-  const styles = useMemo(() => makeStyles(), []);
+  const styles = useMemo(() => makeStyles(light), [light]);
   const { width: windowWidth } = useWindowDimensions();
   const heroWidth = Math.min(windowWidth, 640);
-  // Compacte map-decoratie — zelfde chrome-hoogte als Ritten, geen oversized hero.
-  const mapHeight = Math.round(heroWidth * (420 / 1536));
+  // Route-streep eindigt op ~37% (licht) / ~40% (donker) van de map. Titel eronder.
+  const mapAspect = light ? 1024 / 768 : 1536 / 1024;
+  const routeBottom = (windowWidth / mapAspect) * (light ? 0.37 : 0.41);
+  const titleTop = Math.max(20, routeBottom - insets.top - APP_CHROME_HEIGHT + 18);
+  const accent = light ? '#1D4ED8' : '#8eb6ff';
   const [helpOpen, setHelpOpen] = useState(false);
 
   async function openHelp() {
@@ -57,27 +64,21 @@ export function WelcomeScreen({
   }
 
   return (
-    <View style={styles.screen}>
-      {Platform.OS === 'ios' ? <StatusBar barStyle="light-content" /> : null}
-      <AppPageHeader chrome="onDark" right={<AppearanceControls tone="onDark" />} />
+    <View style={[styles.screen, { backgroundColor: light ? '#FFFFFF' : theme.color.navy900 }]}>
+      <NexaScreenBackdrop />
+      <View style={styles.foreground}>
+      <StatusBar barStyle={light ? 'dark-content' : 'light-content'} />
+      <AppPageHeader
+        chrome={light ? 'theme' : 'onDark'}
+        right={<AppearanceControls tone={light ? 'theme' : 'onDark'} />}
+      />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
         <View style={[styles.hero, { width: heroWidth }]}>
-          <Image
-            source={mapHeader}
-            style={[styles.mapHeader, { width: heroWidth, height: mapHeight }]}
-            resizeMode="cover"
-            accessible={false}
-          />
-          <LinearGradient
-            colors={['rgba(7,19,35,0)', '#071323']}
-            style={styles.mapFade}
-            pointerEvents="none"
-          />
-          <View style={styles.heroCopy}>
+          <View style={[styles.heroCopy, { paddingTop: titleTop }]}>
             <Text
               style={styles.title}
               accessibilityRole="header"
@@ -88,7 +89,7 @@ export function WelcomeScreen({
             >
               {t('Welkom bij NEXA Taxi')}
             </Text>
-            <Text style={styles.lead}>{t('Hoe wil je verder?')}</Text>
+            <Text style={styles.lead}>{t('Maak hieronder je keuze:')}</Text>
           </View>
         </View>
         <View style={styles.column}>
@@ -135,47 +136,51 @@ export function WelcomeScreen({
             </View>
           </View>
 
-          <Pressable
-            onPress={onLogin}
-            accessibilityRole="button"
-            accessibilityLabel={t('Inloggen')}
-            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-          >
-            <View style={styles.tile}>
-              <MaterialCommunityIcons name="steering" size={40} color="#8eb6ff" />
-            </View>
-            <View style={styles.rowCopy}>
-              <Text style={styles.rowTitle}>{t('Inloggen')}</Text>
-              <Text style={styles.rowBody}>
-                {t('Voor chauffeurs en zakelijke gebruikers.')}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={22} color="#8eb6ff" />
-          </Pressable>
+          <NexaGlowCard style={styles.rowCard}>
+            <Pressable
+              onPress={onLogin}
+              accessibilityRole="button"
+              accessibilityLabel={t('Inloggen')}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+            >
+              <View style={styles.tile}>
+                <MaterialCommunityIcons name="steering" size={40} color={accent} />
+              </View>
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowTitle}>{t('Inloggen')}</Text>
+                <Text style={styles.rowBody}>
+                  {t('Voor chauffeurs en zakelijke gebruikers.')}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={22} color={accent} />
+            </Pressable>
+          </NexaGlowCard>
 
-          <Pressable
-            onPress={onMarketplaceRegister}
-            accessibilityRole="button"
-            accessibilityLabel={t('Taxibedrijf registreren')}
-            style={({ pressed }) => [styles.row, pressed && styles.pressed]}
-          >
-            <View style={styles.tile}>
-              <MaterialCommunityIcons name="office-building" size={40} color="#8eb6ff" />
-            </View>
-            <View style={styles.rowCopy}>
-              <Text style={styles.rowTitle}>{t('Taxibedrijf registreren')}</Text>
-              <Text
-                style={styles.rowBody}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                {...fitLineFontProps}
-                minimumFontScale={0.75}
-              >
-                {t('Sluit je aan bij het NEXA-netwerk.')}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={22} color="#8eb6ff" />
-          </Pressable>
+          <NexaGlowCard style={styles.rowCard}>
+            <Pressable
+              onPress={onMarketplaceRegister}
+              accessibilityRole="button"
+              accessibilityLabel={t('Taxibedrijf registreren')}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+            >
+              <View style={styles.tile}>
+                <MaterialCommunityIcons name="office-building" size={40} color={accent} />
+              </View>
+              <View style={styles.rowCopy}>
+                <Text style={styles.rowTitle}>{t('Taxibedrijf registreren')}</Text>
+                <Text
+                  style={styles.rowBody}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  {...fitLineFontProps}
+                  minimumFontScale={0.75}
+                >
+                  {t('Sluit je aan bij het NEXA-netwerk.')}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={22} color={accent} />
+            </Pressable>
+          </NexaGlowCard>
 
           <View style={[styles.help, { paddingBottom: Math.max(12, insets.bottom) }]}>
             <Pressable
@@ -186,12 +191,13 @@ export function WelcomeScreen({
               )}
               style={({ pressed }) => [styles.helpLink, pressed && styles.pressed]}
             >
-              <Ionicons name="help-circle-outline" size={28} color="#80b8ff" />
+              <Ionicons name="help-circle-outline" size={28} color={accent} />
               <Text style={styles.helpText}>{t('Hulp nodig?')}</Text>
             </Pressable>
           </View>
         </View>
       </ScrollView>
+      </View>
 
       <AppModal visible={helpOpen} onRequestClose={() => setHelpOpen(false)}>
         <Text style={[styles.helpModalTitle, { color: colors.text }]}>
@@ -210,35 +216,26 @@ export function WelcomeScreen({
   );
 }
 
-function makeStyles() {
+function makeStyles(light: boolean) {
+  const ink = light ? theme.color.ink : '#ffffff';
+  const muted = light ? theme.color.inkMuted : '#bfcee2';
   return StyleSheet.create({
     screen: {
       flex: 1,
-      backgroundColor: '#071323',
+    },
+    foreground: {
+      flex: 1,
+      zIndex: 1,
     },
     scroll: {
       flex: 1,
+      backgroundColor: 'transparent',
     },
     content: {
       paddingBottom: 28,
     },
     hero: {
       alignSelf: 'center',
-      overflow: 'hidden',
-      minHeight: 120,
-    },
-    mapHeader: {
-      position: 'absolute',
-      left: 0,
-      top: 0,
-      opacity: 0.9,
-    },
-    mapFade: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
-      height: 56,
     },
     heroCopy: {
       paddingTop: 8,
@@ -253,14 +250,14 @@ function makeStyles() {
       paddingHorizontal: 20,
     },
     title: {
-      color: '#ffffff',
+      color: ink,
       fontSize: 28,
       lineHeight: 34,
       fontWeight: '700',
       marginBottom: 6,
     },
     lead: {
-      color: '#bfcee2',
+      color: muted,
       fontSize: 18,
       lineHeight: 24,
     },
@@ -318,17 +315,16 @@ function makeStyles() {
       fontSize: 16,
       fontWeight: '700',
     },
+    rowCard: {
+      marginTop: 24,
+    },
     row: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 14,
       minHeight: 116,
-      marginTop: 24,
       padding: 20,
-      borderRadius: 22,
-      borderWidth: 1,
-      borderColor: '#2a3c56',
-      backgroundColor: '#101d30',
+      backgroundColor: 'transparent',
     },
     tile: {
       width: 58,
@@ -336,21 +332,21 @@ function makeStyles() {
       borderRadius: 29,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: '#162c4c',
+      backgroundColor: light ? '#E8F1FF' : '#162c4c',
     },
     rowCopy: {
       flex: 1,
       minWidth: 0,
     },
     rowTitle: {
-      color: '#ffffff',
+      color: ink,
       fontSize: 20,
       lineHeight: 25,
       fontWeight: '700',
       marginBottom: 7,
     },
     rowBody: {
-      color: '#bfcee2',
+      color: muted,
       fontSize: 15,
       lineHeight: 20,
     },
@@ -365,7 +361,7 @@ function makeStyles() {
       gap: 10,
     },
     helpText: {
-      color: '#80b8ff',
+      color: light ? '#1D4ED8' : '#80b8ff',
       fontSize: 17,
       fontWeight: '600',
     },

@@ -164,9 +164,6 @@ export type DispatchOffer = {
   ride?: DispatchOfferRide;
 };
 
-/** Hoe lang een geannuleerde aanvraag nog in Aanvragen blijft (ms). */
-export const CANCELLED_OFFER_VISIBLE_MS = 5 * 60 * 1000;
-
 export function isCancelledOffer(offer: DispatchOffer | null | undefined): boolean {
   if (!offer) return false;
   if (offer.ui_cancelled === true) return true;
@@ -174,16 +171,12 @@ export function isCancelledOffer(offer: DispatchOffer | null | undefined): boole
   return status === 'superseded' || status === 'cancelled';
 }
 
+/** Geannuleerde aanvragen blijven niet in de chauffeur-inbox. */
 export function cancelledOfferStillVisible(
-  offer: DispatchOffer,
-  nowMs: number = Date.now()
+  _offer: DispatchOffer,
+  _nowMs: number = Date.now()
 ): boolean {
-  if (!isCancelledOffer(offer)) return false;
-  const raw = offer.closed_at || offer.expires_at || offer.offered_at;
-  if (!raw) return true;
-  const at = Date.parse(String(raw));
-  if (!Number.isFinite(at)) return true;
-  return nowMs - at < CANCELLED_OFFER_VISIBLE_MS;
+  return false;
 }
 
 export type DriverCancelReason = {

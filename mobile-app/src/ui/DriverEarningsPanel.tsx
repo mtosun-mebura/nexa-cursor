@@ -21,6 +21,7 @@ import { ApiError } from '../api/client';
 import { ColorPalette } from '../config';
 import { formatEuroNl } from '../geo/route';
 import { ErrorText } from './components';
+import { APP_CHROME_PAD_H } from './appChrome';
 import { ScreenHeader } from './ScreenHeader';
 import { hexAlpha, useDriverAccent } from '../theme/driverAccent';
 import { useThemeColors } from '../theme/ThemeContext';
@@ -356,11 +357,6 @@ export function DriverEarningsPanel({
                       <Text style={styles.rideAmount}>
                         {ride.primary != null ? formatEuroNl(ride.primary) : '—'}
                       </Text>
-                      {ride.customerPays != null ? (
-                        <Text style={styles.rideCustomerPays}>
-                          klant {formatEuroNl(ride.customerPays)}
-                        </Text>
-                      ) : null}
                     </View>
                   </View>
                   <Text style={styles.rideRoute}>
@@ -380,7 +376,7 @@ export function DriverEarningsPanel({
 
 function makeStyles(colors: ColorPalette, accentHex: string) {
   return StyleSheet.create({
-    scroll: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 24 },
+    scroll: { paddingHorizontal: APP_CHROME_PAD_H, paddingTop: 4, paddingBottom: 24 },
     periodRow: {
       flexDirection: 'row',
       borderRadius: 999,

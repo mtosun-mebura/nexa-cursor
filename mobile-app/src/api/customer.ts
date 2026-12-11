@@ -11,6 +11,11 @@ export type QuoteOffer = {
   title?: string;
   subtitle?: string;
   service_class?: string;
+  passengers_label?: string;
+  max_suitcases?: number;
+  suitcase_note?: string;
+  extra?: string;
+  eta_minutes?: number;
 };
 
 export type QuoteResponse = {
@@ -83,6 +88,10 @@ export type LiveRide = {
   checkout_url?: string | null;
   cancellation_message?: string | null;
   cancellation_reason?: string | null;
+  /** ISO-moment van annulering. Start van de zichtbaarheidstimer. */
+  cancelled_at?: string | null;
+  /** Minuten dat een geannuleerde rit bij de klant blijft. Ontbreekt = 5. */
+  cancelled_visible_minutes?: number | null;
   pickup_address?: string;
   dropoff_address?: string;
   pickup_place_name?: string | null;
@@ -286,15 +295,20 @@ export function waitLive(token: string) {
   );
 }
 
-export function payLive(token: string, returnUrl?: string) {
+export function payLive(token: string, returnUrl?: string, selectedOfferId?: string | null) {
   return apiRequest<{
     success?: boolean;
     checkout_url?: string | null;
+    track_token?: string;
     ride?: LiveRide;
     message?: string;
   }>('/api/taxi/v1/customer/live/pay', {
     method: 'POST',
-    body: { token, return_url: returnUrl },
+    body: {
+      token,
+      return_url: returnUrl,
+      selected_offer_id: selectedOfferId || undefined,
+    },
   });
 }
 
