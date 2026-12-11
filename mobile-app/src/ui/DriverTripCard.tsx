@@ -9,6 +9,8 @@ export function DriverTripCard({
   busy,
   highlighted,
   onHighlightEnd,
+  expandOnce,
+  onExpandedChange,
   onStart,
   onComplete,
   onCancel,
@@ -25,6 +27,8 @@ export function DriverTripCard({
   busy?: boolean;
   highlighted?: boolean;
   onHighlightEnd?: () => void;
+  expandOnce?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
   onStart?: () => void;
   onComplete?: () => void;
   onCancel?: () => void;
@@ -43,6 +47,8 @@ export function DriverTripCard({
       busy={busy}
       highlighted={highlighted}
       onHighlightEnd={onHighlightEnd}
+      expandOnce={expandOnce}
+      onExpandedChange={onExpandedChange}
       onStart={onStart}
       onComplete={onComplete}
       onCancel={onCancel}

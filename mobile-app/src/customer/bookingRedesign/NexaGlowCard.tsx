@@ -20,19 +20,20 @@ type Props = {
   contentStyle?: StyleProp<ViewStyle>;
   /** Geen fill-bg (alleen gloed-rand), bv. als er al een scene-bg is. */
   glowOnly?: boolean;
+  onLayout?: View['props']['onLayout'];
 };
 
 /**
  * Kaart met zelfde opbouw in light én dark.
  * Light: witte card_base_light. Dark: navy texture + wash.
  */
-export function NexaGlowCard({ children, style, contentStyle, glowOnly = false }: Props) {
+export function NexaGlowCard({ children, style, contentStyle, glowOnly = false, onLayout }: Props) {
   const { colorScheme } = useTheme();
   const light = colorScheme === 'light';
   const styles = useMemo(() => makeStyles(light), [light]);
 
   return (
-    <View style={[styles.card, style]}>
+    <View style={[styles.card, style]} onLayout={onLayout}>
       {!glowOnly ? (
         light ? (
           <ImageBackground

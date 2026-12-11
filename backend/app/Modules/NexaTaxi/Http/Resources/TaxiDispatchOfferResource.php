@@ -120,15 +120,38 @@ class TaxiDispatchOfferResource
             'is_waiting' => $isWaiting,
             'is_pickup_overdue' => $isPickupOverdue,
             'urgency' => $urgency,
-            'ride' => $ride ? array_merge(
-                self::rideSummary($ride, $isScheduledOverdue, $includeBilling, (int) ($offer->company_id ?? 0) ?: null),
-                ['is_pickup_overdue' => $isPickupOverdue || $isScheduledOverdue]
-            ) : null,
+            'ride' => $ride ? self::offerRidePayload($ride, $isScheduledOverdue, $includeBilling, (int) ($offer->company_id ?? 0) ?: null, $isPickupOverdue) : null,
             'actions' => [
                 'accept' => url("/api/taxi/v1/driver/dispatch/offers/{$offer->id}/accept"),
                 'decline' => url("/api/taxi/v1/driver/dispatch/offers/{$offer->id}/decline"),
             ],
         ];
+    }
+
+    /**
+     * Aanbod aan de chauffeur. Bij een marktplaatsrit nog geen klantnaam of telefoon.
+     *
+     * @return array<string, mixed>
+     */
+    private static function offerRidePayload(
+        RideRequest $ride,
+        bool $isScheduledOverdue,
+        bool $includeBilling,
+        ?int $offerCompanyId,
+        bool $isPickupOverdue,
+    ): array {
+        $summary = array_merge(
+            self::rideSummary($ride, $isScheduledOverdue, $includeBilling, $offerCompanyId),
+            ['is_pickup_overdue' => $isPickupOverdue || $isScheduledOverdue]
+        );
+        $fee = is_array($summary['fee_breakdown'] ?? null) ? $summary['fee_breakdown'] : [];
+        $marketplace = $ride->isNexaSuiteBooking() || ! empty($fee['is_marketplace']);
+        if ($marketplace) {
+            $summary['customer_name'] = null;
+            $summary['customer_phone'] = null;
+        }
+
+        return $summary;
     }
 
     public static function rideSummary(

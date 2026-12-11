@@ -54,11 +54,6 @@ export function NexaPrimaryButton({
 const styles = StyleSheet.create({
   wrap: {
     borderRadius: theme.radius.md,
-    shadowColor: theme.color.orangeHot,
-    shadowOpacity: 0.55,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 8,
   },
   btn: {
     minHeight: 46,

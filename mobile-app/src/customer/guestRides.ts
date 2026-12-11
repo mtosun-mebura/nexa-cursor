@@ -44,6 +44,10 @@ export type GuestRide = {
   company_name?: string | null;
   cancellation_message?: string | null;
   cancellation_reason?: string | null;
+  /** ISO-moment van annulering; start van de zichtbaarheidstimer. */
+  cancelled_at?: string | null;
+  /** Minuten dat een geannuleerde rit bij de klant blijft. Ontbreekt = 5. */
+  cancelled_visible_minutes?: number | null;
   refund_message?: string | null;
   refund_business_days?: number | null;
   payment_status?: string | null;
@@ -194,6 +198,17 @@ export async function writeGuestRides(list: GuestRide[]): Promise<void> {
   await AsyncStorage.setItem(GUEST_RIDES_KEY, JSON.stringify(list.slice(0, 50)));
 }
 
+function stampedCancelledAt(
+  phase: string | null | undefined,
+  next: string | null | undefined,
+  prev: string | null | undefined
+): string | null {
+  const explicit = String(next || prev || '').trim();
+  if (explicit) return explicit;
+  if (String(phase || '') === 'cancelled') return new Date().toISOString();
+  return null;
+}
+
 export async function saveGuestRide(
   rideId: number,
   trackToken: string,
@@ -239,6 +254,11 @@ export async function saveGuestRide(
       meta.cancellation_reason !== undefined
         ? meta.cancellation_reason
         : prev?.cancellation_reason ?? null,
+    cancelled_at: stampedCancelledAt(meta.phase || prev?.phase, meta.cancelled_at, prev?.cancelled_at),
+    cancelled_visible_minutes:
+      meta.cancelled_visible_minutes !== undefined
+        ? meta.cancelled_visible_minutes
+        : prev?.cancelled_visible_minutes ?? null,
     refund_message:
       meta.refund_message !== undefined ? meta.refund_message : prev?.refund_message ?? null,
     refund_business_days:
@@ -266,7 +286,14 @@ export async function updateGuestRide(
   const clean = Object.fromEntries(
     Object.entries(patch).filter(([, value]) => value !== undefined)
   ) as Partial<GuestRide>;
-  const out = list.map((r) => (r.token === token ? { ...r, ...clean } : r));
+  const out = list.map((r) => {
+    if (r.token !== token) return r;
+    const merged: GuestRide = { ...r, ...clean };
+    if (merged.phase === 'cancelled' && !String(merged.cancelled_at || '').trim()) {
+      merged.cancelled_at = new Date().toISOString();
+    }
+    return merged;
+  });
   await writeGuestRides(out);
   return out;
 }
@@ -327,6 +354,8 @@ export function guestPatchFromLive(ride: {
   dropoff_lng?: number | null;
   cancellation_message?: string | null;
   cancellation_reason?: string | null;
+  cancelled_at?: string | null;
+  cancelled_visible_minutes?: number | null;
   refund_message?: string | null;
   refund_business_days?: number | null;
   payment_status?: string | null;
@@ -355,6 +384,11 @@ export function guestPatchFromLive(ride: {
     duration_seconds: ride.duration_seconds ?? undefined,
     cancellation_message: ride.cancellation_message ?? undefined,
     cancellation_reason: ride.cancellation_reason ?? undefined,
+    cancelled_at: ride.cancelled_at ? String(ride.cancelled_at) : undefined,
+    cancelled_visible_minutes:
+      ride.cancelled_visible_minutes != null && Number.isFinite(Number(ride.cancelled_visible_minutes))
+        ? Math.max(0, Math.min(120, Math.round(Number(ride.cancelled_visible_minutes))))
+        : undefined,
     refund_message: ride.refund_message ?? undefined,
     refund_business_days: ride.refund_business_days ?? undefined,
     payment_status: ride.payment_status ?? undefined,

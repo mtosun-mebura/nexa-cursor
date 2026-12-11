@@ -685,7 +685,12 @@ export function decodePolyline(encoded: string): LatLng[] {
   return coordinates;
 }
 
-/** Route over wegen (OSRM). Fallback: rechte lijn-schatting. */
+/** Echte weggeometrie: meer dan de twee eindpunten. Een rechte lijn telt niet. */
+export function isRoadRoute(coordinates: LatLng[]): boolean {
+  return coordinates.length > 2;
+}
+
+/** Route over wegen (OSRM). Bij een mislukte router: geen lijn, alleen afstand/tijd. */
 export async function fetchDrivingRoute(
   from: { lat: number; lng: number },
   to: { lat: number; lng: number }
@@ -696,7 +701,7 @@ export async function fetchDrivingRoute(
     const url =
       `https://router.project-osrm.org/route/v1/driving/` +
       `${from.lng},${from.lat};${to.lng},${to.lat}` +
-      `?overview=simplified&geometries=polyline&steps=false`;
+      `?overview=full&geometries=polyline&steps=false`;
     const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
     if (res.ok) {
       const data = await res.json();
@@ -717,10 +722,7 @@ export async function fetchDrivingRoute(
 
   const metrics = estimateRouteMetrics(from, to);
   return {
-    coordinates: [
-      { latitude: from.lat, longitude: from.lng },
-      { latitude: to.lat, longitude: to.lng },
-    ],
+    coordinates: [],
     ...metrics,
   };
 }

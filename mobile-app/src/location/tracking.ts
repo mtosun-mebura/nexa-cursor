@@ -1,5 +1,5 @@
 import * as Location from 'expo-location';
-import { AppState, type AppStateStatus } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { sendDriverLocation } from '../api/driver';
 import { DRIVER_BG } from '../debug/driverBgKillSwitch';
 import {
@@ -185,10 +185,16 @@ function bindAppState(): void {
       stopForegroundTicker();
       postToken += 1;
       postInFlight = false;
-      void pauseBackgroundLocationUpdates().catch(() => undefined);
+      if (Platform.OS !== 'android') {
+        void pauseBackgroundLocationUpdates().catch(() => undefined);
+      }
       return;
     }
-    void pauseBackgroundLocationUpdates().catch(() => undefined);
+    if (Platform.OS !== 'android') {
+      void pauseBackgroundLocationUpdates().catch(() => undefined);
+    } else if (DRIVER_BG.backgroundLocation) {
+      void ensureBackgroundLocationRunning(current.refreshSeconds).catch(() => undefined);
+    }
     startForegroundTicker(trackGeneration);
   });
 }
@@ -250,10 +256,12 @@ export async function startDriverLocationTracking(opts: TrackingOpts): Promise<v
     new Promise<void>((resolve) => setTimeout(resolve, 2500)),
   ]).catch(() => undefined);
 
-  if (AppState.currentState !== 'background' || !DRIVER_BG.backgroundLocation) {
+  if (!DRIVER_BG.backgroundLocation) {
     void pauseBackgroundLocationUpdates().catch(() => undefined);
-  } else {
+  } else if (Platform.OS === 'android' || AppState.currentState === 'background') {
     void ensureBackgroundLocationRunning(seconds).catch(() => undefined);
+  } else {
+    void pauseBackgroundLocationUpdates().catch(() => undefined);
   }
 
   if (generation !== trackGeneration) return;

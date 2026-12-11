@@ -1,4 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useMemo } from 'react';
 import {
@@ -32,14 +31,12 @@ export function NexaHeroBanner({
   greetingName,
   title,
   subtitle,
-  onBack,
   onLogoPress,
   showChrome = true,
 }: {
   greetingName?: string | null;
   title?: string;
   subtitle?: string;
-  onBack?: () => void;
   onLogoPress?: () => void;
   showChrome?: boolean;
 }) {
@@ -66,7 +63,6 @@ export function NexaHeroBanner({
   const fadeTo = light ? '#FFFFFF' : theme.color.navy900;
   // Light: witte waas → donkere tekst. Dark: navy waas → witte tekst.
   const titleColor = light ? theme.color.ink : '#FFFFFF';
-  const iconColor = light ? theme.color.ink : '#FFFFFF';
 
   return (
     <View style={[styles.wrap, { backgroundColor: fadeTo }]}>
@@ -98,19 +94,7 @@ export function NexaHeroBanner({
 
         {showChrome ? (
           <View style={nexaHeroChromeRow}>
-            <View style={nexaHeroSideSlot}>
-              {onBack ? (
-                <Pressable
-                  onPress={onBack}
-                  hitSlop={10}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('Naar startpagina')}
-                  style={[styles.backBtn, light && styles.backBtnLight]}
-                >
-                  <Ionicons name="home-outline" size={24} color={iconColor} />
-                </Pressable>
-              ) : null}
-            </View>
+            <View style={nexaHeroSideSlot} />
             <Pressable
               onPress={onLogoPress}
               disabled={!onLogoPress}
@@ -183,16 +167,6 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: -48,
     height: 96,
-  },
-  backBtn: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'transparent',
-  },
-  backBtnLight: {
-    backgroundColor: 'transparent',
   },
   logoCenter: {
     flex: 1,

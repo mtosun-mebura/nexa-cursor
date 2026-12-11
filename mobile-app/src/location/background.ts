@@ -42,7 +42,8 @@ export function clampGpsRefreshSeconds(value: unknown): number {
 // De typedefinitie eist een Promise, maar een thenable per sample plant microtasks.
 // De runtime accepteert void; alleen de achtergrond start één async post.
 TaskManager.defineTask(LOCATION_TASK, (({ data, error }: { data?: unknown; error?: unknown }) => {
-  if (error || locationTaskBusy || AppState.currentState !== 'background') {
+  // Ook bij wake vanuit gesloten/inactieve app: AppState is dan vaak niet 'background'.
+  if (error || locationTaskBusy) {
     return;
   }
   const locations = (data as { locations?: Location.LocationObject[] })?.locations;
@@ -231,6 +232,11 @@ async function stopLocationTaskNow(): Promise<void> {
   }
 }
 
+function mayRunNativeLocationTask(): boolean {
+  if (Platform.OS === 'android') return true;
+  return AppState.currentState === 'background';
+}
+
 async function startLocationTask(refreshSeconds: number): Promise<void> {
   if (!DRIVER_BG.backgroundLocation) {
     wantBackgroundTask = false;
@@ -240,13 +246,15 @@ async function startLocationTask(refreshSeconds: number): Promise<void> {
   wantBackgroundTask = true;
   const seconds = clampGpsRefreshSeconds(refreshSeconds);
   await runLocationOp(async () => {
-    if (!wantBackgroundTask || AppState.currentState !== 'background') {
-      wantBackgroundTask = false;
-      await stopLocationTaskNow();
+    if (!wantBackgroundTask || !mayRunNativeLocationTask()) {
+      if (Platform.OS !== 'android') {
+        wantBackgroundTask = false;
+        await stopLocationTaskNow();
+      }
       return;
     }
     await stopLocationTaskNow();
-    if (!wantBackgroundTask || AppState.currentState !== 'background') return;
+    if (!wantBackgroundTask || !mayRunNativeLocationTask()) return;
 
     // Minimaal 4s. deferredUpdatesInterval 0 laat iOS elke sample naar JS sturen;
     // in de voorgrond negeert iOS die interval zelfs en is BestForNavigation een vloed.
@@ -268,7 +276,7 @@ async function startLocationTask(refreshSeconds: number): Promise<void> {
         notificationColor: '#2563EB',
       },
     });
-    if (!wantBackgroundTask || AppState.currentState !== 'background') {
+    if (!wantBackgroundTask || !mayRunNativeLocationTask()) {
       await stopLocationTaskNow();
     }
   });
@@ -278,6 +286,8 @@ async function startLocationTask(refreshSeconds: number): Promise<void> {
 let foregroundPauseSent = false;
 
 function stopHighRateTaskUnlessBackground(): void {
+  // Android: foreground service blijft aan zolang de chauffeur online is.
+  if (Platform.OS === 'android') return;
   if (AppState.currentState === 'background') {
     foregroundPauseSent = false;
     return;
@@ -312,8 +322,8 @@ export async function startBackgroundLocation(
   const backgroundGranted = await requestBackgroundLocationUpgrade();
 
   const startTask = backgroundGranted || Platform.OS === 'android';
-  if (!startTask || AppState.currentState !== 'background') {
-    await pauseBackgroundLocationUpdates();
+  if (!startTask || (Platform.OS !== 'android' && AppState.currentState !== 'background')) {
+    if (Platform.OS !== 'android') await pauseBackgroundLocationUpdates();
     return false;
   }
 
@@ -330,7 +340,7 @@ export async function startBackgroundLocation(
 
 /** Start the background task only when Always is already granted. Does not prompt. */
 export async function resumeGrantedBackgroundLocation(refreshSeconds: number = 1): Promise<boolean> {
-  if (AppState.currentState !== 'background') {
+  if (Platform.OS !== 'android' && AppState.currentState !== 'background') {
     await pauseBackgroundLocationUpdates();
     return false;
   }
@@ -344,7 +354,7 @@ export async function resumeGrantedBackgroundLocation(refreshSeconds: number = 1
  * iOS needs Always; Android may run the foreground-service task with while-in-use.
  */
 export async function ensureBackgroundLocationRunning(refreshSeconds: number = 1): Promise<boolean> {
-  if (AppState.currentState !== 'background') {
+  if (Platform.OS !== 'android' && AppState.currentState !== 'background') {
     await pauseBackgroundLocationUpdates();
     return false;
   }
@@ -352,7 +362,7 @@ export async function ensureBackgroundLocationRunning(refreshSeconds: number = 1
   if (!backgroundGranted && Platform.OS !== 'android') return false;
   try {
     await startLocationTask(refreshSeconds);
-    return AppState.currentState === 'background';
+    return Platform.OS === 'android' || AppState.currentState === 'background';
   } catch {
     return false;
   }

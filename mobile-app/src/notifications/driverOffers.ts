@@ -614,10 +614,24 @@ export async function notifyPickupDeparture(opts: {
 }
 
 /** Kanalen moeten bestaan vóór een remote push, dus bij elke app-start. */
+async function ensureInboxChannel(): Promise<void> {
+  if (!Notifications || Platform.OS !== 'android') return;
+  if (channelReady.has('driver-inbox')) return;
+  await Notifications.setNotificationChannelAsync('driver-inbox', {
+    name: t('Berichten'),
+    importance: Notifications.AndroidImportance.HIGH,
+    sound: 'default',
+    enableVibrate: true,
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+  });
+  channelReady.add('driver-inbox');
+}
+
 export async function prepareDriverNotificationChannels(): Promise<void> {
   await ensureIosNotificationSoundsInstalled();
   await ensureSystemOfferChannel();
   await ensureSilentOfferChannel();
+  await ensureInboxChannel();
   await setupDriverNotificationChannel();
 }
 

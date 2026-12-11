@@ -235,6 +235,59 @@ class RideDispatchService
         }
     }
 
+    /**
+     * Open veilingrit: hetzelfde aanbod blijft zichtbaar als de stap omhoog gaat.
+     * Geen nieuwe push en geen nieuw offer-id, zodat de kaart het bedrag kan optellen.
+     */
+    public function keepOpenAuctionOffersVisible(string $conn, int $driverId): void
+    {
+        if ($driverId <= 0 || ! TaxiDispatchSchema::tablesExist($conn)) {
+            return;
+        }
+
+        $offers = RideDispatchOffer::on($conn)
+            ->with('rideRequest')
+            ->where('driver_id', $driverId)
+            ->where('status', RideDispatchOffer::STATUS_PENDING)
+            ->whereHas('rideRequest', function ($q) {
+                $q->whereNull('driver_id')
+                    ->whereIn('status', [
+                        RideRequest::STATUS_PENDING_DISPATCH,
+                        RideRequest::STATUS_OFFERED,
+                    ]);
+            })
+            ->get();
+
+        if ($offers->isEmpty()) {
+            return;
+        }
+
+        $auction = app(TaxiRideAuction::class);
+        $now = now();
+        $soon = $now->copy()->addSeconds(30);
+
+        foreach ($offers as $offer) {
+            $ride = $offer->rideRequest;
+            if (! $ride || ! $auction->applies($ride)) {
+                continue;
+            }
+
+            $ttl = $auction->offerTtlSeconds($ride);
+            if ($ttl === null) {
+                continue;
+            }
+
+            $expires = $offer->expires_at;
+            if ($expires && $expires->greaterThan($soon)) {
+                continue;
+            }
+
+            $offer->update([
+                'expires_at' => $now->copy()->addSeconds($ttl),
+            ]);
+        }
+    }
+
     public function expireStaleOffers(string $conn, ?int $rideId = null): int
     {
         if (! TaxiDispatchSchema::tablesExist($conn)) {

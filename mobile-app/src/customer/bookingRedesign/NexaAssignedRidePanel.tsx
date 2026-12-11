@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import type { LiveRide } from '../../api/customer';
+import { formatPickupWhen, formatRideWhen } from '../guestRides';
 import { t, useI18n } from '../../i18n';
 import { DutchPlateBadge } from '../../ui/DutchPlateInput';
 import { getApiBaseUrl } from '../../config';
@@ -68,7 +69,9 @@ export function NexaAssignedRidePanel({
   const carPhoto = resolveMediaUrl(live.vehicle?.photo_url);
   const plate = String(live.vehicle?.license_plate || '').trim();
   const vehicleLabel = live.vehicle?.name || live.vehicle?.label || t('Taxi');
-  const driverName = live.driver?.name || t('Chauffeur');
+  const rawDriverName = String(live.driver?.name || '').trim();
+  const personalName = rawDriverName.replace(/^(chauffeur|driver)\s+/i, '').trim();
+  const driverName = personalName || rawDriverName || t('Chauffeur');
   const [carFailed, setCarFailed] = useState(false);
   const showCar = Boolean(carPhoto) && !carFailed;
   const chatPulse = useRef(new Animated.Value(1)).current;
@@ -148,7 +151,13 @@ export function NexaAssignedRidePanel({
       ? t('{name} is naar je ophaallocatie onderweg.', { name: driverName })
       : t('Er is een chauffeur aan je rit gekoppeld.');
 
-  const step = tripStarted ? 3 : driverComing ? 1 : 0;
+  const driverAssigned = !!(live.driver?.id || live.accepted);
+  const assignedUpdate = (live.status_updates || []).find((update) => {
+    const event = String(update.event || '');
+    const label = String(update.label || '');
+    return event === 'accepted' || event === 'assigned' || /toegewezen/i.test(label);
+  });
+  const assignedWhen = assignedUpdate?.at ? quietWhen(assignedUpdate.at) : undefined;
 
   const statusBlock = (
     <View style={styles.statusRow}>
@@ -201,7 +210,7 @@ export function NexaAssignedRidePanel({
         </View>
       )}
 
-      <NexaGlowCard glowOnly>
+      <NexaGlowCard glowOnly style={styles.panelRadius}>
         <>
           <ImageBackground
             source={driverCardScene}
@@ -277,29 +286,36 @@ export function NexaAssignedRidePanel({
           </View>
 
           <View style={styles.driverMeta}>
-            <Text style={[styles.driverName, ink]} numberOfLines={2}>
-              {driverName}
-            </Text>
-            {live.driver?.rating_avg != null ? (
-              <Text style={[styles.rating, mutedInk]}>
-                <Text style={styles.star}>★</Text>
-                {' '}
-                {Number(live.driver.rating_avg).toFixed(1)}
-                {live.driver.rating_count
-                  ? ` (${Number(live.driver.rating_count).toLocaleString('nl-NL')} ${t('ritten')})`
-                  : ''}
+            <View style={styles.identityBlock}>
+              {personalName ? (
+                <Text style={[styles.driverRole, mutedInk]}>{t('Chauffeur')}</Text>
+              ) : null}
+              <Text style={[styles.driverName, ink]} numberOfLines={2}>
+                {driverName}
               </Text>
-            ) : null}
-            {plate ? (
-              <View style={styles.plateWrap}>
-                <DutchPlateBadge plate={plate} accessibilityLabel={t('Kenteken')} />
+              {live.driver?.rating_avg != null ? (
+                <Text style={[styles.rating, mutedInk]}>
+                  <Text style={styles.star}>★</Text>
+                  {' '}
+                  {Number(live.driver.rating_avg).toFixed(1)}
+                  {live.driver.rating_count
+                    ? ` (${Number(live.driver.rating_count).toLocaleString('nl-NL')} ${t('ritten')})`
+                    : ''}
+                </Text>
+              ) : null}
+            </View>
+            <View style={styles.vehicleBlock}>
+              {plate ? (
+                <View style={styles.plateWrap}>
+                  <DutchPlateBadge plate={plate} accessibilityLabel={t('Kenteken')} />
+                </View>
+              ) : null}
+              <View style={styles.vehicleRow}>
+                <Ionicons name="car-sport" size={15} color={light ? '#0B1220' : '#FFFFFF'} />
+                <Text style={[styles.vehicleLabel, ink]} numberOfLines={2}>
+                  {vehicleLabel}
+                </Text>
               </View>
-            ) : null}
-            <View style={styles.vehicleRow}>
-              <Ionicons name="car-sport" size={15} color={light ? '#0B1220' : '#FFFFFF'} />
-              <Text style={[styles.vehicleLabel, ink]} numberOfLines={1}>
-                {vehicleLabel}
-              </Text>
             </View>
           </View>
 
@@ -333,7 +349,7 @@ export function NexaAssignedRidePanel({
         </View>
       </NexaGlowCard>
 
-      <NexaGlowCard contentStyle={styles.routeCard}>
+      <NexaGlowCard style={styles.panelRadius} contentStyle={styles.routeCard}>
         <View style={styles.routeRail}>
           <View style={styles.routeDotBlue} />
           <View style={styles.routeLine} />
@@ -391,36 +407,45 @@ export function NexaAssignedRidePanel({
         </Pressable>
       </View>
 
-      <NexaGlowCard contentStyle={styles.timeline}>
+      <NexaGlowCard style={styles.panelRadius} contentStyle={styles.timeline}>
         <TimelineStep
-          done={step >= 0}
-          active={step === 0}
+          done
+          active={false}
           title={t('Boeking bevestigd')}
           detail={formatPickupWhenSafe(live)}
         />
         <TimelineStep
-          done={step >= 1}
-          active={step === 1}
+          done={driverAssigned}
+          active={false}
+          highlight={driverAssigned}
+          title={t('Chauffeur toegewezen')}
+          detail={driverAssigned ? assignedWhen : undefined}
+        />
+        <TimelineStep
+          done={!!tripStarted}
+          active={!!driverComing && !tripStarted}
           title={t('Chauffeur onderweg')}
           detail={
-            step >= 1
+            driverComing || tripStarted
               ? t('{name} is naar je ophaallocatie onderweg.', { name: driverName })
               : undefined
           }
         />
         <TimelineStep
-          done={step >= 2}
-          active={step === 2}
+          done={!!tripStarted}
+          active={false}
           title={t('Aankomst')}
           detail={
-            eta
-              ? t('Verwachte aankomst over {eta}.', { eta })
-              : t('Verwachte aankomst…')
+            tripStarted
+              ? undefined
+              : eta
+                ? t('Verwachte aankomst over {eta}.', { eta })
+                : t('Verwachte aankomst…')
           }
         />
         <TimelineStep
-          done={step >= 3}
-          active={step === 3}
+          done={false}
+          active={!!tripStarted}
           title={t('Bestemming')}
           detail={t('Je wordt naar je bestemming gebracht.')}
           last
@@ -436,17 +461,21 @@ export function NexaAssignedRidePanel({
         >
           <Ionicons name="navigate" size={18} color="#fff" />
           <Text style={styles.liveBtnText}>{t('Live volgen')}</Text>
-          <Ionicons name="chevron-forward" size={18} color="#fff" />
         </Pressable>
       ) : null}
     </View>
   );
 }
 
+function quietWhen(value?: string | number | null): string {
+  const full = typeof value === 'number' ? formatRideWhen(value) : formatPickupWhen(value);
+  return full.replace(/\s+\d{4}/, '');
+}
+
 function formatPickupWhenSafe(live: LiveRide): string | undefined {
   const raw = live.pickup_at_label || live.pickup_at;
   if (!raw) return undefined;
-  return String(raw);
+  return quietWhen(raw) || undefined;
 }
 
 function TimelineStatusIcon({
@@ -487,12 +516,14 @@ function TimelineStep({
   done,
   active,
   last,
+  highlight,
 }: {
   title: string;
   detail?: string;
   done: boolean;
   active: boolean;
   last?: boolean;
+  highlight?: boolean;
 }) {
   const { colorScheme } = useTheme();
   const light = colorScheme === 'light';
@@ -522,6 +553,7 @@ function TimelineStep({
             light && { color: '#64748B' },
             (active || completed) && styles.stepTitleActive,
             (active || completed) && light && { color: '#0B1220' },
+            highlight && styles.stepTitleGreen,
           ]}
         >
           {title}
@@ -537,6 +569,10 @@ function TimelineStep({
 const styles = StyleSheet.create({
   wrap: {
     gap: 12,
+  },
+  /** Zelfde hoek als de knop Ophaalcode bekijken. */
+  panelRadius: {
+    borderRadius: 16,
   },
   heroZone: {
     overflow: 'hidden',
@@ -609,7 +645,7 @@ const styles = StyleSheet.create({
   driverTop: {
     flexDirection: 'row',
     gap: 10,
-    alignItems: 'flex-start',
+    alignItems: 'stretch',
     paddingTop: 14,
     paddingHorizontal: 12,
     paddingBottom: 14,
@@ -647,55 +683,71 @@ const styles = StyleSheet.create({
   },
   driverMeta: {
     flex: 1,
-    gap: 3,
+    gap: 8,
     minWidth: 0,
     paddingTop: 0,
-    minHeight: 144,
-    justifyContent: 'space-between',
+  },
+  identityBlock: {
+    minHeight: 68,
+    justifyContent: 'flex-start',
+    gap: 1,
+  },
+  driverRole: {
+    color: theme.color.textMuted,
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 14,
+    includeFontPadding: false,
   },
   driverName: {
     color: theme.color.text,
-    fontSize: 16,
-    fontWeight: '800',
-    lineHeight: 20,
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 17,
     flexShrink: 1,
   },
   rating: {
     color: theme.color.textMuted,
     fontSize: 13,
+    marginTop: 6,
   },
   star: {
     color: '#F5B301',
   },
+  vehicleBlock: {
+    minHeight: 68,
+    justifyContent: 'center',
+    gap: 10,
+  },
   vehicleRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'flex-start',
     gap: 6,
-    marginTop: 6,
+    minWidth: 0,
   },
   vehicleLabel: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '600',
     flexShrink: 1,
+    flex: 1,
+    lineHeight: 17,
   },
   plateWrap: {
     alignSelf: 'flex-start',
-    marginTop: 2,
   },
   vDivider: {
     width: StyleSheet.hairlineWidth,
     alignSelf: 'stretch',
     backgroundColor: 'rgba(183,199,223,0.35)',
-    marginVertical: 4,
   },
   etaCol: {
     alignItems: 'center',
-    justifyContent: 'flex-start',
-    width: 118,
+    alignSelf: 'stretch',
+    justifyContent: 'center',
+    width: 96,
     flexShrink: 0,
-    gap: 4,
-    paddingTop: 2,
+    gap: 2,
     paddingHorizontal: 2,
   },
   etaIcon: {
@@ -927,6 +979,9 @@ const styles = StyleSheet.create({
   stepTitleActive: {
     color: theme.color.text,
   },
+  stepTitleGreen: {
+    color: '#22C55E',
+  },
   stepDetail: {
     color: theme.color.textMuted,
     fontSize: 12,
@@ -934,25 +989,18 @@ const styles = StyleSheet.create({
     lineHeight: 15,
   },
   liveBtn: {
-    minHeight: 52,
+    minHeight: 48,
     borderRadius: theme.radius.md,
     backgroundColor: theme.color.orangeHot,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
+    gap: 8,
     paddingHorizontal: 16,
-    shadowColor: theme.color.orangeHot,
-    shadowOpacity: 0.45,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 0 },
-    elevation: 5,
   },
   liveBtnText: {
     color: '#fff',
-    fontSize: 16,
+    fontSize: 14,
     fontWeight: '800',
-    flex: 1,
-    textAlign: 'center',
   },
 });

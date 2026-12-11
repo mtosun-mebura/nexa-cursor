@@ -1,11 +1,21 @@
 import { t, dateLocale } from '../i18n';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Linking,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { DispatchOffer, DispatchOfferRide, DriverActiveRide } from '../api/driver';
 import {
   driverPriceDisplay,
-  driverShareFromFee,
   isMarketplaceOffer,
   isMarketplaceRide,
   isRidePaid,
@@ -212,6 +222,8 @@ type TripModeProps = {
   highlighted?: boolean;
   onHighlightEnd?: () => void;
   expandOnce?: boolean;
+  /** Meldt de uitklapstand aan de lijst (om andere kaarten te verbergen). */
+  onExpandedChange?: (expanded: boolean) => void;
   fallbackVehicleLabel?: string | null;
   fallbackVehicleName?: string | null;
   onAccept?: never;
@@ -232,6 +244,69 @@ type TripModeProps = {
 
 export type DriverOfferCardProps = OfferModeProps | TripModeProps;
 
+/** Laatst afgemaakte chauffeursbedrag per rit, ook als de kaart even uit de lijst was. */
+const lastDriverAmountByRide = new Map<number, number>();
+
+/** Telt het bedrag op (ongeveer 750 ms) als hetzelfde aanbod omhoog gaat. Eerste keer direct. */
+function RollingEuro({
+  amount,
+  rideId,
+  style,
+}: {
+  amount: number;
+  rideId: number;
+  style?: StyleProp<TextStyle>;
+}) {
+  const anim = useRef(new Animated.Value(amount)).current;
+  const [shown, setShown] = useState(amount);
+
+  useEffect(() => {
+    const previous = lastDriverAmountByRide.get(rideId);
+    const next = amount;
+    let listener: string | null = null;
+    let running: Animated.CompositeAnimation | null = null;
+
+    const snap = (value: number) => {
+      anim.stopAnimation();
+      anim.setValue(value);
+      setShown(value);
+      lastDriverAmountByRide.set(rideId, value);
+    };
+
+    if (previous == null || !(next > previous + 0.009)) {
+      snap(next);
+      return;
+    }
+
+    anim.setValue(previous);
+    setShown(previous);
+    listener = anim.addListener(({ value }) => {
+      setShown(Math.round(value * 100) / 100);
+    });
+    running = Animated.timing(anim, {
+      toValue: next,
+      duration: 750,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    });
+    running.start(({ finished }) => {
+      if (listener) anim.removeListener(listener);
+      listener = null;
+      if (finished) {
+        setShown(next);
+        lastDriverAmountByRide.set(rideId, next);
+      }
+    });
+
+    return () => {
+      running?.stop();
+      if (listener) anim.removeListener(listener);
+    };
+  }, [amount, anim, rideId]);
+
+  return <Text style={style}>{formatEuroNl(shown)}</Text>;
+}
+
 /** Blijft behouden bij tab-wissels; nieuwe kaarten starten ingeklapt. */
 const cardExpandedByKey = new Map<string, boolean>();
 /** Handmatig ingeklapt: een latere render mag die kaart niet opnieuw openduwen. */
@@ -247,12 +322,21 @@ export function primeDriverCardExpand(key: string): void {
   cardExpandedByKey.set(key, true);
 }
 
+/** Klik op een rit: altijd openen, ook als die eerder handmatig was ingeklapt. */
+export function forceDriverCardExpand(key: string): void {
+  if (!key) return;
+  collapsedByUser.delete(key);
+  cardExpandedByKey.set(key, true);
+}
+
 function cardExpandKey(props: DriverOfferCardProps): string {
   if (props.offer) return driverOfferExpandKey(Number(props.offer.id));
   return `ride-${props.ride.id}`;
 }
 
-export function DriverOfferCard(props: DriverOfferCardProps) {
+export function DriverOfferCard(
+  props: DriverOfferCardProps & { onLayout?: View['props']['onLayout'] }
+) {
   const colors = useThemeColors();
   const { colorScheme } = useTheme();
   const accent = useDriverAccent();
@@ -275,6 +359,12 @@ export function DriverOfferCard(props: DriverOfferCardProps) {
     }
     setExpanded(cardExpandedByKey.get(expandKey) ?? false);
   }, [expandKey]);
+
+  const onExpandedChangeRef = useRef(props.offer ? undefined : props.onExpandedChange);
+  onExpandedChangeRef.current = props.offer ? undefined : props.onExpandedChange;
+  useEffect(() => {
+    onExpandedChangeRef.current?.(expanded);
+  }, [expanded]);
 
   const isCancelledOffer = !!props.offer && !!props.cancelled;
 
@@ -505,20 +595,15 @@ export function DriverOfferCard(props: DriverOfferCardProps) {
       tripVariant === 'scheduled' ||
       tripVariant === 'overdue');
   const fee = ride?.fee_breakdown;
-  const showFee =
-    !!fee &&
-    (fee.customer_pays != null ||
-      !!fee.owner_name ||
-      !!fee.executor_name ||
-      fee.nexa_fee != null);
-  const driverShare = driverShareFromFee(fee);
   const prices = driverPriceDisplay({ quotedPrice: ride?.quoted_price, fee });
-  const primaryPrice = prices.primary != null ? formatEuroNl(prices.primary) : null;
-  const customerPrice = prices.customerPays != null ? formatEuroNl(prices.customerPays) : null;
+  const primaryAmount = prices.primary != null && Number.isFinite(prices.primary) ? prices.primary : null;
+  const amountRideId = Number(ride?.id || 0);
+  const revealCustomer = isTrip || !marketplace;
   const cardBorder = accent.border;
 
   return (
     <View
+      onLayout={props.onLayout}
       style={[
         styles.card,
         {
@@ -745,12 +830,9 @@ export function DriverOfferCard(props: DriverOfferCardProps) {
           ) : null}
         </View>
         <View style={styles.headerRight}>
-          {!expanded && primaryPrice && !isCancelledOffer ? (
+          {!expanded && primaryAmount != null && !isCancelledOffer ? (
             <View style={styles.collapsedPriceCol}>
-              <Text style={styles.collapsedPrice}>{primaryPrice}</Text>
-              {customerPrice ? (
-                <Text style={styles.collapsedCustomerPays}>{customerPrice}</Text>
-              ) : null}
+              <RollingEuro amount={primaryAmount} rideId={amountRideId} style={styles.collapsedPrice} />
             </View>
           ) : null}
           <View style={styles.chevron}>
@@ -799,70 +881,33 @@ export function DriverOfferCard(props: DriverOfferCardProps) {
             </View>
           </View>
 
-          <View style={styles.contactCard}>
-            <View style={styles.contactLeft}>
-              <Text style={styles.contactName} numberOfLines={2}>
-                {ride?.customer_name || '—'}
-              </Text>
-              {phone ? (
-                <Pressable
-                  onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`)}
-                  hitSlop={6}
-                  style={styles.phoneRow}
-                >
-                  <Ionicons name="call-outline" size={13} color={colors.primary} />
-                  <Text style={styles.contactPhone}>{phone}</Text>
-                </Pressable>
-              ) : null}
-            </View>
-            {primaryPrice ? (
-              <View style={styles.priceBlock}>
-                <Text style={styles.priceLabel}>{customerPrice ? t("Jij ontvangt") : t("Prijs")}</Text>
-                <Text style={styles.price}>{primaryPrice}</Text>
-                {customerPrice ? (
-                  <Text style={styles.priceCustomerPays}>{customerPrice}</Text>
+          <View style={[styles.contactCard, !revealCustomer && styles.contactCardAmountOnly]}>
+            {revealCustomer ? (
+              <View style={styles.contactLeft}>
+                <Text style={styles.contactName} numberOfLines={2}>
+                  {ride?.customer_name || '—'}
+                </Text>
+                {phone ? (
+                  <Pressable
+                    onPress={() => Linking.openURL(`tel:${phone.replace(/[^\d+]/g, '')}`)}
+                    hitSlop={6}
+                    style={styles.callBtn}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('Bel klant')}
+                  >
+                    <Ionicons name="call" size={14} color="#FFFFFF" />
+                    <Text style={styles.callBtnText}>{t('Bellen')}</Text>
+                  </Pressable>
                 ) : null}
               </View>
             ) : null}
+            {primaryAmount != null ? (
+              <View style={[styles.priceBlock, revealCustomer ? styles.priceBlockEnd : styles.priceBlockCenter]}>
+                <Text style={styles.priceLabel}>{t('Bedrag')}</Text>
+                <RollingEuro amount={primaryAmount} rideId={amountRideId} style={styles.price} />
+              </View>
+            ) : null}
           </View>
-
-          {showFee && fee ? (
-            <View style={styles.feeBox} accessibilityLabel="Fee-splitsing">
-              {fee.customer_pays != null ? (
-              <View style={styles.feeRow}>
-                <Text style={styles.feeLabel}>{t("Klant betaalt")}</Text>
-                <Text style={styles.feeValue}>
-                  {formatEuroNl(Number(fee.customer_pays))}
-                </Text>
-              </View>
-              ) : null}
-              <View style={styles.feeRow}>
-                <Text style={styles.feeLabel}>{t("Eigenaar")}</Text>
-                <Text style={styles.feeValue}>{fee.owner_name || '—'}</Text>
-              </View>
-              <View style={styles.feeRow}>
-                <Text style={styles.feeLabel}>{t("Uitvoerder")}</Text>
-                <Text style={styles.feeValue}>{fee.executor_name || '—'}</Text>
-              </View>
-              {fee.nexa_fee != null ? (
-              <View style={styles.feeRow}>
-                <Text style={styles.feeLabel}>{t("NEXA fee")}</Text>
-                <Text style={styles.feeValue}>
-                  {formatEuroNl(Number(fee.nexa_fee))}
-                  {fee.nexa_fee_percent != null ? (
-                    <Text style={styles.feePct}>{` (${fee.nexa_fee_percent}%)`}</Text>
-                  ) : null}
-                </Text>
-              </View>
-              ) : null}
-              <View style={styles.feeRow}>
-                <Text style={styles.feeLabel}>{t("Chauffeur")}</Text>
-                <Text style={styles.feeValue}>
-                  {driverShare != null ? formatEuroNl(driverShare) : '—'}
-                </Text>
-              </View>
-            </View>
-          ) : null}
 
           {showStats ? (
             <View style={styles.stats}>
@@ -1264,7 +1309,7 @@ function makeStyles(colors: ColorPalette, accentHex: string, light: boolean) {
       marginLeft: 4,
     },
     collapsedPriceCol: {
-      alignItems: 'flex-end',
+      alignItems: 'flex-start',
       gap: 1,
     },
     collapsedPrice: {
@@ -1272,7 +1317,7 @@ function makeStyles(colors: ColorPalette, accentHex: string, light: boolean) {
       fontSize: 18,
       fontWeight: '800',
       letterSpacing: -0.3,
-      textAlign: 'right',
+      textAlign: 'left',
       marginTop: 4,
     },
     collapsedCustomerPays: {
@@ -1591,20 +1636,34 @@ function makeStyles(colors: ColorPalette, accentHex: string, light: boolean) {
       lineHeight: 21,
       letterSpacing: -0.2,
     },
-    phoneRow: {
+    callBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 5,
       alignSelf: 'flex-start',
+      gap: 6,
+      marginTop: 2,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 10,
+      backgroundColor: colors.primary,
     },
-    contactPhone: {
-      color: colors.primary,
-      fontSize: 14,
-      fontWeight: '600',
+    callBtnText: {
+      color: '#FFFFFF',
+      fontSize: 13,
+      fontWeight: '700',
     },
     priceBlock: {
-      alignItems: 'flex-end',
+      alignItems: 'flex-start',
       gap: 1,
+    },
+    contactCardAmountOnly: {
+      justifyContent: 'center',
+    },
+    priceBlockEnd: {
+      marginLeft: 'auto',
+    },
+    priceBlockCenter: {
+      alignItems: 'center',
     },
     priceLabel: {
       color: colors.muted,

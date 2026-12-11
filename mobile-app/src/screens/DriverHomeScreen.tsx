@@ -52,6 +52,7 @@ import {
   inboxDataFromResponse,
   mergeCompletedRides,
   isMarketplaceRide,
+  isMarketplaceOffer,
   isCancelledOffer,
   cancelledOfferStillVisible,
   proposePickup,
@@ -148,7 +149,7 @@ import {
 import { formatDutchPlate } from '../dutchPlate';
 import { ImageCropModal } from '../ui/ImageCropModal';
 import { Card, ErrorText, GhostButton, Screen } from '../ui/components';
-import { DriverOfferCard, primeDriverCardExpand, driverOfferExpandKey } from '../ui/DriverOfferCard';
+import { DriverOfferCard, primeDriverCardExpand, forceDriverCardExpand, driverOfferExpandKey } from '../ui/DriverOfferCard';
 import { DriverPlanningPanel } from '../ui/DriverPlanningPanel';
 import { ContractHomeScreen } from './ContractHomeScreen';
 import { DriverEarningsPanel } from '../ui/DriverEarningsPanel';
@@ -641,6 +642,10 @@ export function DriverHomeScreen() {
     return true;
   });
   const [focusRideId, setFocusRideId] = useState<number | null>(null);
+  /** Rit die net geopend is: blijft zichtbaar, ook als Normaal/Contract of Dag/Week hem zou verbergen. */
+  const [openedRideId, setOpenedRideId] = useState<number | null>(null);
+  /** Rit die nu uitgeklapt is (gemeld door de kaart); alleen die kaart blijft zichtbaar. */
+  const [expandedTripRideId, setExpandedTripRideId] = useState<number | null>(null);
   const [focusOfferId, setFocusOfferId] = useState<number | null>(null);
   const [expandOfferId, setExpandOfferId] = useState<number | null>(null);
   const tripsScrollRef = useRef<ScrollView | null>(null);
@@ -684,6 +689,8 @@ export function DriverHomeScreen() {
     keys: string[];
     mode: Exclude<ArchiveMotionMode, 'idle'>;
   } | null>(null);
+  const [crumbleOverdueId, setCrumbleOverdueId] = useState<number | null>(null);
+  const crumbledDriverKeysRef = useRef<Set<string>>(new Set());
   const [mediaBusy, setMediaBusy] = useState(false);
   const [limitedPickerOpen, setLimitedPickerOpen] = useState(false);
   const limitedPickResolve = useRef<((r: { uri: string; mime: string | null } | null) => void) | null>(null);
@@ -1399,7 +1406,7 @@ export function DriverHomeScreen() {
     // Eén keer laden zodat het scherm data heeft; daarna alleen poll als enabled.
     refresh().catch(() => undefined);
     if (!DRIVER_BG.inboxPoll && !DRIVER_BG.fullRefreshPoll) return;
-    const inboxMs = online ? 15000 : 20000;
+    const inboxMs = online ? 3000 : 20000;
     const fullMs = online ? 60000 : 60000;
     let ticks = 0;
     const t = setInterval(() => {
@@ -1434,6 +1441,18 @@ export function DriverHomeScreen() {
     });
     return () => sub.remove();
   }, [refresh]);
+
+  useEffect(() => {
+    if (showArchived || crumbleOverdueId != null) return;
+    const ride = overdueScheduledRides.find((item) => {
+      const id = Number(item.id);
+      return id > 0 && !crumbledDriverKeysRef.current.has(`overdue:${id}`);
+    });
+    if (!ride) return;
+    const id = Number(ride.id);
+    const timer = setTimeout(() => setCrumbleOverdueId(id), 900);
+    return () => clearTimeout(timer);
+  }, [overdueScheduledRides, showArchived, crumbleOverdueId]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -1833,6 +1852,8 @@ export function DriverHomeScreen() {
         persistDriverTab('trips');
         if (rideId <= 0) return;
         // Direct naar de rit — ook zichtbaar zodra de chat-modal dichtgaat.
+        forceDriverCardExpand(`ride-${rideId}`);
+        setOpenedRideId(rideId);
         setFocusRideId(rideId);
         focusRideAfterChatCloseRef.current = rideId;
         void refreshInboxOnly();
@@ -2210,7 +2231,8 @@ export function DriverHomeScreen() {
         )
       );
       await refresh();
-      goToTab('trips');
+      if (rideId > 0) goToRide(rideId);
+      else goToTab('trips');
     } catch (e) {
       const msg = e instanceof ApiError ? e.message : t("Accepteren mislukt.");
       if (!showRideConflictNotice(msg)) {
@@ -2240,6 +2262,8 @@ export function DriverHomeScreen() {
 
   function goToRide(rideId: number) {
     goToArchive(false);
+    forceDriverCardExpand(`ride-${rideId}`);
+    setOpenedRideId(rideId);
     setFocusRideId(rideId);
     goToTab('trips');
   }
@@ -2715,14 +2739,29 @@ export function DriverHomeScreen() {
   // Filter Alles/Normaal/Contract alleen voor contractanten.
   const showRideKindFilter = contractantDriver;
   const effectiveRideKind: RideKindFilter = showRideKindFilter ? rideKindFilter : 'all';
-  // Alleen bij filter Contract: passagiersbord. Bij Alles/Normaal één ritlijst —
-  // anders liggen Openstaand/Verlopen over de chauffeurfilters heen.
-  const showContractPassengerBoard = contractantDriver && effectiveRideKind === 'contract';
+  const openedTrip =
+    openedRideId == null
+      ? null
+      : (activeRide && Number(activeRide.id) === Number(openedRideId) ? activeRide : null) ||
+        parkedRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+        scheduledRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+        overdueScheduledRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+        completedRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+        null;
+  // Alleen bij filter Contract: passagiersbord. Een geopende rit blijft de ritkaart,
+  // ook als het filter op Contract staat.
+  const showContractPassengerBoard =
+    contractantDriver && effectiveRideKind === 'contract' && openedTrip == null;
   const todayIso = toIsoDate(new Date());
   const weekFromIso = mondayIsoFrom();
   const weekToIso = addDaysIso(weekFromIso, 6);
 
+  function rideIsOpened(ride: DriverActiveRide | null | undefined): boolean {
+    return !!ride && openedRideId != null && Number(ride.id) === Number(openedRideId);
+  }
+
   function matchesTripFilters(ride: DriverActiveRide | null | undefined): boolean {
+    if (rideIsOpened(ride)) return true;
     if (!rideMatchesKindFilter(ride, effectiveRideKind)) return false;
     if (isOutstandingMarketplaceRide(ride)) return true;
     // Net teruggezet uit archief: altijd tonen, ook als Dag-filter die dag niet dekt.
@@ -2732,16 +2771,19 @@ export function DriverHomeScreen() {
 
   function keepDriverCard(ride: DriverActiveRide | null | undefined): boolean {
     if (!ride) return false;
+    if (rideIsOpened(ride)) return true;
     return !(showContractPassengerBoard && isContractRide(ride));
   }
 
   // Actieve/geparkeerde ritten altijd tonen (lopend werk), wel soortfilter toepassen.
   const activeRideFiltered =
-    activeForTrips && rideMatchesKindFilter(activeForTrips, effectiveRideKind) && keepDriverCard(activeForTrips)
+    activeForTrips &&
+    (rideIsOpened(activeForTrips) ||
+      (rideMatchesKindFilter(activeForTrips, effectiveRideKind) && keepDriverCard(activeForTrips)))
       ? activeForTrips
       : null;
   const parkedRidesFiltered = parkedForTrips.filter(
-    (r) => rideMatchesKindFilter(r, effectiveRideKind) && keepDriverCard(r)
+    (r) => rideIsOpened(r) || (rideMatchesKindFilter(r, effectiveRideKind) && keepDriverCard(r))
   );
   const plannedRides = plannedRidesAll.filter((r) => matchesTripFilters(r) && keepDriverCard(r));
   const overdueNonContractRides = overdueNonContractRidesAll.filter(
@@ -2749,13 +2791,38 @@ export function DriverHomeScreen() {
   );
   // Verlopen contractritten: niet onder Alles/Normaal — alleen bij filter Contract
   // (contractant ziet ze in het passagiersbord, niet hier).
-  const overdueContractRidesOnTrips =
-    effectiveRideKind === 'contract' && !showContractPassengerBoard
-      ? overdueContractRides.filter((r) => matchesTripFilters(r))
-      : [];
-  const visibleCompletedRides = visibleCompletedRidesAll.filter(
+  const overdueContractRidesOnTrips = showContractPassengerBoard
+    ? []
+    : overdueContractRides.filter(
+        (r) => rideIsOpened(r) || (effectiveRideKind === 'contract' && matchesTripFilters(r))
+      );
+  const visibleCompletedRidesFiltered = visibleCompletedRidesAll.filter(
     (r) => matchesTripFilters(r) && keepDriverCard(r)
   );
+
+  // Eén uitgeklapte rit: de andere ritkaarten renderen niet (state blijft in de lijsten staan).
+  const expandedTripVisible =
+    expandedTripRideId != null &&
+    [
+      activeRideFiltered,
+      ...parkedRidesFiltered,
+      ...plannedRides,
+      ...overdueContractRidesOnTrips,
+      ...overdueNonContractRides,
+      ...visibleCompletedRidesFiltered,
+    ].some((r) => !!r && Number(r.id) === expandedTripRideId);
+  const showTripCard = (r: DriverActiveRide) =>
+    !expandedTripVisible || Number(r.id) === expandedTripRideId;
+  const activeRideShown = activeRideFiltered && showTripCard(activeRideFiltered) ? activeRideFiltered : null;
+  const parkedRidesShown = parkedRidesFiltered.filter(showTripCard);
+  const plannedRidesShown = plannedRides.filter(showTripCard);
+  const overdueContractRidesShown = overdueContractRidesOnTrips.filter(showTripCard);
+  const overdueNonContractRidesShown = overdueNonContractRides.filter(showTripCard);
+  const visibleCompletedRides = visibleCompletedRidesFiltered.filter(showTripCard);
+  const onTripExpandedChange = (rideId: number, expanded: boolean) => {
+    const id = Number(rideId);
+    setExpandedTripRideId((prev) => (expanded ? id : prev === id ? null : prev));
+  };
 
   const visibleCancelledOffers = useMemo(
     () =>
@@ -2779,8 +2846,15 @@ export function DriverHomeScreen() {
     setCancelledOffers((current) => current.filter((offer) => Number(offer.id) !== id));
   }, []);
 
+  useEffect(() => {
+    for (const offer of cancelledOffers) {
+      const id = Number(offer.id);
+      if (id > 0 && !dismissedCancelledIds.has(id)) dismissCancelledOffer(id);
+    }
+  }, [cancelledOffers, dismissedCancelledIds, dismissCancelledOffer]);
+
   const requestOffers = useMemo(() => {
-    let live = offers;
+    let live = offers.filter((offer) => !isCancelledOffer(offer));
     if (focusOfferId) {
       const index = offers.findIndex((o) => Number(o.id) === focusOfferId);
       if (index > 0) {
@@ -2792,7 +2866,7 @@ export function DriverHomeScreen() {
     return [...live, ...cancelledOnly];
   }, [offers, focusOfferId, visibleCancelledOffers]);
 
-  // Geannuleerde kaarten na 5 min uit Aanvragen halen.
+  // Geannuleerde kaarten niet in Aanvragen laten staan.
   useEffect(() => {
     if (cancelledOffers.length === 0) return;
     const timer = setInterval(() => {
@@ -2817,15 +2891,17 @@ export function DriverHomeScreen() {
     plannedRides.length > 0 ||
     overdueNonContractRides.length > 0 ||
     overdueContractRidesOnTrips.length > 0 ||
-    visibleCompletedRides.length > 0;
+    visibleCompletedRidesFiltered.length > 0;
   const hasTrips = hasDriverTripCards || showContractPassengerBoard;
 
   function chooseRideKind(kind: RideKindFilter) {
+    setOpenedRideId(null);
     setRideKindFilter(kind);
     persistRideKindFilter(kind);
   }
 
   function chooseRidePeriod(period: RidePeriodFilter) {
+    setOpenedRideId(null);
     setRidePeriodFilter(period);
     persistRidePeriodFilter(period);
   }
@@ -2979,6 +3055,45 @@ export function DriverHomeScreen() {
   }
 
   useEffect(() => {
+    if (openedRideId == null) return;
+    const ride =
+      (activeRide && Number(activeRide.id) === Number(openedRideId) ? activeRide : null) ||
+      parkedRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+      scheduledRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+      overdueScheduledRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+      completedRides.find((item) => Number(item.id) === Number(openedRideId)) ||
+      null;
+    if (!ride) return;
+    if (contractantDriver) {
+      const kind: RideKindFilter = isContractRide(ride) ? 'contract' : 'taxi';
+      if (rideKindFilter !== kind) {
+        setRideKindFilter(kind);
+        persistRideKindFilter(kind);
+      }
+    }
+    const today = toIsoDate(new Date());
+    const weekFrom = mondayIsoFrom();
+    const weekTo = addDaysIso(weekFrom, 6);
+    if (
+      ridePeriodFilter === 'today' &&
+      !rideMatchesPeriodFilter(ride, 'today', today, weekFrom, weekTo)
+    ) {
+      setRidePeriodFilter('week');
+      persistRidePeriodFilter('week');
+    }
+  }, [
+    openedRideId,
+    contractantDriver,
+    activeRide,
+    parkedRides,
+    scheduledRides,
+    overdueScheduledRides,
+    completedRides,
+    rideKindFilter,
+    ridePeriodFilter,
+  ]);
+
+  useEffect(() => {
     if (tab !== 'trips' || focusRideId == null) return;
     const y = rideOffsets.current[focusRideId];
     if (y == null) return;
@@ -3002,7 +3117,7 @@ export function DriverHomeScreen() {
 
   const tripsPanel = (
     <View style={{ flex: 1, minHeight: 0 }}>
-    <View style={{ paddingHorizontal: 20, paddingTop: 4 }}>
+    <View style={{ paddingHorizontal: APP_CHROME_PAD_H, paddingTop: 4 }}>
       <ErrorText>{shownError}</ErrorText>
       <ScreenHeader
         title={t("Ritten")}
@@ -3078,26 +3193,28 @@ export function DriverHomeScreen() {
         </Card>
       ) : (
         <>
-          {activeRideFiltered ? (
+          {activeRideShown ? (
             <>
               <Text style={styles.sectionLabel}>{t("Actief")}</Text>
-              <View onLayout={bindRideOffset(activeRideFiltered.id)}>
+              <View onLayout={bindRideOffset(activeRideShown.id)}>
                 <DriverTripCard
-                  ride={activeRideFiltered}
+                  ride={activeRideShown}
                   variant="active"
-                  busy={busyRideId === activeRideFiltered.id}
-                  highlighted={focusRideId === activeRideFiltered.id}
+                  busy={busyRideId === activeRideShown.id}
+                  highlighted={focusRideId === activeRideShown.id}
+                  expandOnce={openedRideId != null && Number(openedRideId) === Number(activeRideShown.id)}
+                  onExpandedChange={(open) => onTripExpandedChange(activeRideShown.id, open)}
                   onHighlightEnd={() => setFocusRideId(null)}
-                  onStart={() => onStartRide(activeRideFiltered.id)}
-                  onOpenMaps={() => openMapsForRide(activeRideFiltered, 'dropoff')}
-                  onChat={() => openDriverRideChat(activeRideFiltered)}
-                  chatAttention={rideChatAttention(activeRideFiltered.id)}
-                  onComplete={() => requestCompleteRide(activeRideFiltered)}
+                  onStart={() => onStartRide(activeRideShown.id)}
+                  onOpenMaps={() => openMapsForRide(activeRideShown, 'dropoff')}
+                  onChat={() => openDriverRideChat(activeRideShown)}
+                  chatAttention={rideChatAttention(activeRideShown.id)}
+                  onComplete={() => requestCompleteRide(activeRideShown)}
                   onCancel={
-                    activeRideFiltered.can_cancel_with_reason
+                    activeRideShown.can_cancel_with_reason
                       ? () => {
                           setSelectedCancelReason(null);
-                          setCancelRideId(activeRideFiltered.id);
+                          setCancelRideId(activeRideShown.id);
                         }
                       : undefined
                   }
@@ -3105,13 +3222,15 @@ export function DriverHomeScreen() {
               </View>
             </>
           ) : null}
-          {parkedRidesFiltered.map((ride) => (
+          {parkedRidesShown.map((ride) => (
             <View key={`parked-${ride.id}`} onLayout={bindRideOffset(ride.id)}>
               <DriverTripCard
                 ride={ride}
                 variant="active"
                 busy={busyRideId === ride.id}
                 highlighted={focusRideId === ride.id}
+                expandOnce={openedRideId != null && Number(openedRideId) === Number(ride.id)}
+                onExpandedChange={(open) => onTripExpandedChange(ride.id, open)}
                 onHighlightEnd={() => setFocusRideId(null)}
                 onStart={() => onStartRide(ride.id)}
                 onOpenMaps={() => openMapsForRide(ride, 'dropoff')}
@@ -3121,16 +3240,18 @@ export function DriverHomeScreen() {
               />
             </View>
           ))}
-          {plannedRides.length > 0 ? (
+          {plannedRidesShown.length > 0 ? (
             <>
               <Text style={styles.sectionLabel}>{t("Geaccepteerd / gepland")}</Text>
-              {plannedRides.map((ride) => (
+              {plannedRidesShown.map((ride) => (
                 <View key={`scheduled-${ride.id}`} onLayout={bindRideOffset(ride.id)}>
                   <DriverTripCard
                     ride={ride}
                     variant="scheduled"
                     busy={busyRideId === ride.id}
                     highlighted={focusRideId === ride.id}
+                    expandOnce={openedRideId != null && Number(openedRideId) === Number(ride.id)}
+                    onExpandedChange={(open) => onTripExpandedChange(ride.id, open)}
                     onHighlightEnd={() => setFocusRideId(null)}
                     onStart={() => onStartRide(ride.id)}
                     onOpenMaps={() =>
@@ -3153,17 +3274,33 @@ export function DriverHomeScreen() {
               ))}
             </>
           ) : null}
-          {overdueContractRidesOnTrips.length > 0 ? (
+          {overdueContractRidesShown.length > 0 ? (
             <>
               <Text style={styles.sectionLabel}>{t("Verlopen contractritten")}</Text>
-              {overdueContractRidesOnTrips.map((ride) => {
+              {overdueContractRidesShown.map((ride) => {
                 const canRearchive = restoredOverdueSet.has(Number(ride.id));
                 return (
                 <View key={`overdue-contract-${ride.id}`} onLayout={bindRideOffset(ride.id)}>
                   <ArchiveMotion
-                    mode={archivingRideId === ride.id ? 'archive-out' : 'idle'}
+                    mode={
+                      archivingRideId === ride.id
+                        ? 'archive-out'
+                        : crumbleOverdueId === ride.id
+                          ? 'crumble-out'
+                          : 'idle'
+                    }
                     accentColor={accentHex(accent)}
                     onFinished={() => {
+                      if (crumbleOverdueId === ride.id) {
+                        crumbledDriverKeysRef.current.add(`overdue:${ride.id}`);
+                        setCrumbleOverdueId(null);
+                        setDismissedOverdueArchiveIds((prev) => {
+                          const next = [...new Set([...prev, ride.id])];
+                          persistDismissedOverdueIds(next);
+                          return next;
+                        });
+                        return;
+                      }
                       if (archivingRideId !== ride.id) return;
                       archiveRestoredOverdueRide(ride.id);
                       setArchivingRideId(null);
@@ -3174,6 +3311,8 @@ export function DriverHomeScreen() {
                       variant="overdue"
                       busy={busyRideId === ride.id}
                       highlighted={focusRideId === ride.id}
+                    expandOnce={openedRideId != null && Number(openedRideId) === Number(ride.id)}
+                    onExpandedChange={(open) => onTripExpandedChange(ride.id, open)}
                       onHighlightEnd={() => setFocusRideId(null)}
                       onStart={() => onStartRide(ride.id)}
                       onOpenMaps={() =>
@@ -3208,17 +3347,33 @@ export function DriverHomeScreen() {
               })}
             </>
           ) : null}
-          {overdueNonContractRides.length > 0 ? (
+          {overdueNonContractRidesShown.length > 0 ? (
             <>
               <Text style={styles.sectionLabel}>{t("Verlopen ophaalmoment")}</Text>
-              {overdueNonContractRides.map((ride) => {
+              {overdueNonContractRidesShown.map((ride) => {
                 const canRearchive = restoredOverdueSet.has(Number(ride.id));
                 return (
                 <View key={`overdue-${ride.id}`} onLayout={bindRideOffset(ride.id)}>
                   <ArchiveMotion
-                    mode={archivingRideId === ride.id ? 'archive-out' : 'idle'}
+                    mode={
+                      archivingRideId === ride.id
+                        ? 'archive-out'
+                        : crumbleOverdueId === ride.id
+                          ? 'crumble-out'
+                          : 'idle'
+                    }
                     accentColor={accentHex(accent)}
                     onFinished={() => {
+                      if (crumbleOverdueId === ride.id) {
+                        crumbledDriverKeysRef.current.add(`overdue:${ride.id}`);
+                        setCrumbleOverdueId(null);
+                        setDismissedOverdueArchiveIds((prev) => {
+                          const next = [...new Set([...prev, ride.id])];
+                          persistDismissedOverdueIds(next);
+                          return next;
+                        });
+                        return;
+                      }
                       if (archivingRideId !== ride.id) return;
                       archiveRestoredOverdueRide(ride.id);
                       setArchivingRideId(null);
@@ -3229,6 +3384,8 @@ export function DriverHomeScreen() {
                       variant="overdue"
                       busy={busyRideId === ride.id}
                       highlighted={focusRideId === ride.id}
+                    expandOnce={openedRideId != null && Number(openedRideId) === Number(ride.id)}
+                    onExpandedChange={(open) => onTripExpandedChange(ride.id, open)}
                       onHighlightEnd={() => setFocusRideId(null)}
                       onStart={() => onStartRide(ride.id)}
                       onOpenMaps={() =>
@@ -3282,6 +3439,8 @@ export function DriverHomeScreen() {
                       ride={ride}
                       variant="completed"
                       highlighted={focusRideId === ride.id}
+                    expandOnce={openedRideId != null && Number(openedRideId) === Number(ride.id)}
+                    onExpandedChange={(open) => onTripExpandedChange(ride.id, open)}
                       onHighlightEnd={() => setFocusRideId(null)}
                       onArchive={() => {
                         if (archivingRideId != null) return;
@@ -3355,27 +3514,20 @@ export function DriverHomeScreen() {
         </Card>
       }
       renderItem={({ item }) => {
-        if (!item || Number(item.id) <= 0) {
+        if (!item || Number(item.id) <= 0 || isCancelledOffer(item)) {
           return <View />;
         }
-        const cancelled = isCancelledOffer(item);
         return (
           <DriverOfferCard
             offer={item}
-            cancelled={cancelled}
-            busy={!cancelled && busyId === item.id}
-            highlighted={!cancelled && focusOfferId === item.id}
-            expandOnce={
-              !cancelled && expandOfferId != null && Number(item.id) === expandOfferId
-            }
-            soloOfferId={cancelled ? null : expandOfferId}
+            busy={busyId === item.id}
+            highlighted={focusOfferId === item.id}
+            expandOnce={expandOfferId != null && Number(item.id) === expandOfferId}
+            soloOfferId={expandOfferId}
             fallbackVehicleLabel={vehicleDisplayLabel(selectedVehicle) || null}
             fallbackVehicleName={vehicleDisplayName(selectedVehicle) || null}
-            onAccept={cancelled ? undefined : () => onAccept(item.id)}
-            onDecline={cancelled ? undefined : () => onDecline(item.id)}
-            onDismissCancelled={
-              cancelled ? () => dismissCancelledOffer(Number(item.id)) : undefined
-            }
+            onAccept={() => onAccept(item.id)}
+            onDecline={() => onDecline(item.id)}
           />
         );
       }}
@@ -4691,7 +4843,7 @@ export function DriverHomeScreen() {
                   {archiveRideWhenLabel(offer.ride?.pickup_at) || metaFallback}
                 </Text>
                 <Text style={styles.hint}>{archiveRideRouteLabel(offer.ride)}</Text>
-                {offer.ride?.customer_name ? (
+                {offer.ride?.customer_name && !isMarketplaceOffer(offer) ? (
                   <Text style={styles.hint}>{offer.ride.customer_name}</Text>
                 ) : null}
               </View>
@@ -5932,7 +6084,7 @@ function makeStyles(colors: ColorPalette, accentHex: string) {
       minHeight: 0,
     },
     archiveStickyHeader: {
-      paddingHorizontal: 20,
+      paddingHorizontal: APP_CHROME_PAD_H,
       paddingTop: 4,
       paddingBottom: 10,
       backgroundColor: colors.bg,
@@ -5945,7 +6097,7 @@ function makeStyles(colors: ColorPalette, accentHex: string) {
       minHeight: 0,
     },
     archiveListContent: {
-      paddingHorizontal: 20,
+      paddingHorizontal: APP_CHROME_PAD_H,
       paddingTop: 12,
       paddingBottom: 32,
     },
@@ -6061,7 +6213,7 @@ function makeStyles(colors: ColorPalette, accentHex: string) {
     rideKindText: { color: colors.muted, fontSize: 13, fontWeight: '700' },
     rideKindTextActive: { color: '#fff' },
     vehicleRow: {
-      marginHorizontal: 20,
+      marginHorizontal: APP_CHROME_PAD_H,
       marginBottom: 8,
       borderWidth: 1,
       borderColor: colors.border,
@@ -6096,7 +6248,7 @@ function makeStyles(colors: ColorPalette, accentHex: string) {
       minHeight: 0,
     },
     scroll: {
-      paddingHorizontal: 20,
+      paddingHorizontal: APP_CHROME_PAD_H,
       paddingBottom: 32,
       paddingTop: 4,
     },

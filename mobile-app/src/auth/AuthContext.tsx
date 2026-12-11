@@ -77,6 +77,17 @@ function cleanupDriverSideEffects(driverTok: string | null | undefined) {
     } catch {
       /* ignore */
     }
+    if (driverTok) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { setDriverOnline } = require('../api/driver') as {
+          setDriverOnline: (token: string, isOnline: boolean) => Promise<unknown>;
+        };
+        await setDriverOnline(driverTok, false);
+      } catch {
+        /* uitloggen mag niet blijven hangen */
+      }
+    }
   })();
 }
 

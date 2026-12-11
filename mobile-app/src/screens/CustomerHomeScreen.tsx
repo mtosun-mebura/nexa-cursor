@@ -69,6 +69,10 @@ import {
 import { NexaPrimaryButton } from '../customer/bookingRedesign/NexaPrimaryButton';
 import { DriverEnRouteStatusCard } from '../customer/bookingRedesign/DriverEnRouteStatusCard';
 import { NexaPickupCodeButton } from '../customer/bookingRedesign/NexaPickupCodeButton';
+import {
+  RideStatusScene,
+  rideSceneForStatus,
+} from '../customer/bookingRedesign/RideStatusScene';
 import { NexaPickupCodeModal } from '../customer/bookingRedesign/NexaPickupCodeModal';
 import {
   nexaBookingTheme,
@@ -93,6 +97,7 @@ import {
   estimateFareEuro,
   estimateRouteMetrics,
   fetchDrivingRoute,
+  isRoadRoute,
   followNearestPickupDate,
   formatEuroNl,
   formatPickupAtLabel,
@@ -123,6 +128,7 @@ import {
   isRidesTabBadgePhase,
   loadArchivedKeys,
   loadGuestRides,
+  writeGuestRides,
   phaseLabel,
   rideArchiveKey,
   saveGuestRide,
@@ -207,6 +213,12 @@ const taxiCarYellow = require('../../assets/taxi-car-yellow.png');
 const taxiCarYellowMarker = require('../../assets/taxi-car-yellow-marker.png');
 /** Flat illustrated taxi thumb when vehicle photo is missing/fails (not a real car photo). */
 const taxiVehiclePlaceholder = require('../../assets/taxi-vehicle-placeholder.png');
+/** Collapsed ride-card map peek. Expanded view stays the live Google map. */
+const collapsedMapPreview = require('../../assets/nexa-booking/collapsed-map-preview.png');
+/** collapsed-map-preview.png is 1024×341. Slot height follows that aspect at full width. */
+const COLLAPSED_MAP_ASPECT = 1024 / 341;
+/** Artwork extends 2px to the left only. Height stays on the unextended width. */
+const COLLAPSED_MAP_LEFT_BLEED = 2;
 const dropPinGreen = require('../../assets/marker-drop-green.png');
 
 const THEME_OPTIONS: { key: ThemePreference; label: string; hint: string }[] = [
@@ -704,6 +716,22 @@ function etaFromStatus(label?: string | null): string | null {
   return value;
 }
 
+/** Korte datum zonder jaartal: “zo 15 nov, 21:55”. */
+function quietPickupWhen(value?: string | null): string {
+  return String(value || '').replace(/\s+\d{4}/, '');
+}
+
+function destinationWithCity(place?: string | null, address?: string | null): string {
+  const name = String(place || '').trim();
+  const full = String(address || '').trim();
+  const base = name || full;
+  if (!base) return '';
+  const last = full.split(',').map((part) => part.trim()).filter(Boolean).pop() || '';
+  const city = last.replace(/^\d{4}\s*(?:[A-Za-z]{2}\s+)?/, '').trim();
+  if (!city || base.toLowerCase().includes(city.toLowerCase())) return base;
+  return `${name || base}, ${city}`;
+}
+
 function arrivalEtaText(live?: LiveRide | null): string | null {
   const label = String(live?.eta_label || '').trim();
   if (label) return label;
@@ -1089,8 +1117,105 @@ function statusUpdatesNewestFirst(updates: RideStatusUpdate[]): RideStatusUpdate
     .map(({ update }) => update);
 }
 
+const DEFAULT_CANCELLED_VISIBLE_MINUTES = 5;
+const OVERDUE_CRUMBLE_DELAY_MS = 800;
+const CRUMBLE_RECHECK_MS = 30_000;
+
+function cancelledVisibleMinutesFrom(
+  ride: { cancelled_visible_minutes?: number | null },
+  live: { cancelled_visible_minutes?: number | null } | null
+): number {
+  const raw = live?.cancelled_visible_minutes ?? ride.cancelled_visible_minutes;
+  const minutes = Number(raw);
+  if (!Number.isFinite(minutes)) return DEFAULT_CANCELLED_VISIBLE_MINUTES;
+  return Math.max(0, Math.min(120, Math.round(minutes)));
+}
+
+function cancelledHoldStartMs(
+  ride: GuestRide,
+  live: { cancelled_at?: string | null } | null,
+  seen: Map<string, number>
+): number {
+  const raw = String(live?.cancelled_at || ride.cancelled_at || '').trim();
+  const parsed = Date.parse(raw);
+  if (Number.isFinite(parsed)) return parsed;
+  const key = rideArchiveKey(ride) || String(ride.token || '');
+  const previous = key ? seen.get(key) : undefined;
+  if (previous != null) return previous;
+  const now = Date.now();
+  if (key) seen.set(key, now);
+  return now;
+}
+
+/** Milliseconden tot de crumble start. null = kaart blijft. */
+function customerRideCrumbleWaitMs(
+  ride: GuestRide,
+  live: {
+    phase?: string | null;
+    pickup_at?: string | null;
+    pickup_at_label?: string | null;
+    needs_unaccepted_decision?: boolean;
+    cancelled_at?: string | null;
+    cancelled_visible_minutes?: number | null;
+  } | null,
+  seenCancelledAt: Map<string, number>
+): number | null {
+  if (live?.needs_unaccepted_decision) return null;
+  const phase = String(live?.phase || ride.phase || '');
+  if (phase === 'completed' || phase === 'accepted') return null;
+  if (phase === 'cancelled') {
+    const holdMs = cancelledVisibleMinutesFrom(ride, live) * 60 * 1000;
+    const start = cancelledHoldStartMs(ride, live, seenCancelledAt);
+    return Math.max(0, holdMs - (Date.now() - start));
+  }
+  if (phase !== 'searching' && phase !== 'awaiting_payment' && phase !== 'other') return null;
+  const raw = String(live?.pickup_at || live?.pickup_at_label || ride.pickup_at || '').trim();
+  if (!raw) return null;
+  const at = Date.parse(raw.includes('T') ? raw : raw.replace(' ', 'T'));
+  if (!Number.isFinite(at) || at >= Date.now()) return null;
+  return OVERDUE_CRUMBLE_DELAY_MS;
+}
+
+function DrivingRouteLine({
+  from,
+  to,
+  strokeColor,
+}: {
+  from: { lat: number; lng: number };
+  to: { lat: number; lng: number };
+  strokeColor: string;
+}) {
+  const [coordinates, setCoordinates] = useState<LatLng[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchDrivingRoute(from, to)
+      .then((route) => {
+        if (cancelled) return;
+        setCoordinates(isRoadRoute(route.coordinates) ? route.coordinates : []);
+      })
+      .catch(() => {
+        if (!cancelled) setCoordinates([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [from.lat, from.lng, to.lat, to.lng]);
+
+  if (!isRoadRoute(coordinates)) return null;
+  return (
+    <Polyline
+      coordinates={coordinates}
+      strokeColor={strokeColor}
+      strokeWidth={5}
+      lineCap="round"
+      lineJoin="round"
+    />
+  );
+}
+
 export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const { colors, colorScheme, preference, setPreference } = useTheme();
   const { locale } = useI18n();
@@ -1105,6 +1230,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     USE_NEXA_BOOKING_REDESIGN ? 'home' : 'book'
   );
   const [trackToken, setTrackToken] = useState<string | null>(null);
+  const unpaidRideRef = useRef<{ token: string; offerId: string | null } | null>(null);
   const [live, setLive] = useState<LiveRide | null>(null);
   const [guestRides, setGuestRides] = useState<GuestRide[]>([]);
   const [archivedKeys, setArchivedKeys] = useState<string[]>([]);
@@ -1116,6 +1242,11 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   const pendingRideArchiveRef = useRef<{ ride: GuestRide; archived: boolean } | null>(
     null
   );
+  const [crumbleRideKey, setCrumbleRideKey] = useState<string | null>(null);
+  const crumbledRideKeysRef = useRef<Set<string>>(new Set());
+  const cancelledSeenAtRef = useRef<Map<string, number>>(new Map());
+  const [crumbleClock, setCrumbleClock] = useState(0);
+  const pendingCrumbleRideRef = useRef<GuestRide | null>(null);
   const keyboardOverlap = useAndroidKeyboardOverlap();
   useAndroidBackHandler(() => {
     if (showArchivedRides) {
@@ -1126,6 +1257,10 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     return true;
   });
   const [expandedRideKey, setExpandedRideKey] = useState<string | null>(null);
+  const [rideMapExpanded, setRideMapExpanded] = useState(false);
+  /** Measured width of the collapsed map slot. Height follows the preview image aspect. */
+  const [mapSlotWidth, setMapSlotWidth] = useState(0);
+  const [rideMapFree, setRideMapFree] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -1182,7 +1317,21 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       ? live.status_updates[live.status_updates.length - 1]?.event
       : null);
   const driverComing = !!(hasActiveRide && !tripStarted && latestStatusEvent === 'en_route');
-  const rideMapOpen = !!(hasActiveRide && live?.phase === 'accepted');
+  const acceptedRideKey =
+    live && trackToken && live.phase === 'accepted'
+      ? rideArchiveKey({ id: live.id, token: trackToken })
+      : null;
+  const rideMapOpen = !!(
+    hasActiveRide &&
+    live?.phase === 'accepted' &&
+    expandedRideKey != null &&
+    expandedRideKey === acceptedRideKey
+  );
+  useEffect(() => {
+    setRideMapExpanded(false);
+    setRideMapFree(false);
+  }, [expandedRideKey, trackToken]);
+
   const tripMapHeight = Math.max(
     220,
     Math.round(windowHeight * (liveFollowUi && driverComing ? 0.38 : 0.32))
@@ -1260,6 +1409,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
   const mapRef = useRef<MapView | null>(null);
   const tripMapRef = useRef<MapView | null>(null);
   const ridesScrollRef = useRef<ScrollView | null>(null);
+  const tripMapWrapRef = useRef<View | null>(null);
   const tripStatusY = useRef(0);
   const followTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bookIdleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1554,19 +1704,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     setShowArchivedRides(false);
   }, [rideMapOpen, trackToken]);
 
-  useEffect(() => {
-    if (!rideMapOpen || tab !== 'rides') return;
-    // Bij "ophalen" (en_route) hoort de kaart bovenaan — niet scrollen naar de statuskaart.
-    if (driverComing) return;
-    const scrollToStatus = () => {
-      const y =
-        tripStatusY.current > 0 ? tripStatusY.current : Math.max(0, tripMapHeight + 12);
-      ridesScrollRef.current?.scrollTo({ y, animated: false });
-    };
-    const timers = [0, 80, 280, 500].map((ms) => setTimeout(scrollToStatus, ms));
-    return () => timers.forEach(clearTimeout);
-  }, [rideMapOpen, tab, trackToken, tripMapHeight, driverComing]);
-
   // Chauffeur klikt "ophalen": klant meteen naar de kaart (status staat eronder).
   useEffect(() => {
     if (!driverComing || !rideMapOpen) return;
@@ -1575,10 +1712,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       AsyncStorage.setItem(TAB_KEY, 'rides').catch(() => undefined);
     }
     setShowArchivedRides(false);
-    const reveal = () => ridesScrollRef.current?.scrollTo({ y: 0, animated: true });
-    requestAnimationFrame(reveal);
-    const timers = [80, 280, 500].map((ms) => setTimeout(reveal, ms));
-    return () => timers.forEach(clearTimeout);
   }, [driverComing, rideMapOpen, trackToken]);
 
   useEffect(() => {
@@ -1740,21 +1873,34 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         }
       }
 
-      if (boeking === 'betaald' || boeking === 'betaling-bezig') {
+      if (boeking === 'betaald') {
+        unpaidRideRef.current = null;
         setTab('rides');
         AsyncStorage.setItem(TAB_KEY, 'rides').catch(() => undefined);
         setError(null);
-      } else if (boeking === 'betaling-mislukt') {
-        const reden = String(link.params.reden || 'mislukt');
-        setTab('rides');
-        AsyncStorage.setItem(TAB_KEY, 'rides').catch(() => undefined);
-        setError(
-          reden === 'geannuleerd'
-            ? t("Betaling geannuleerd. Je kunt opnieuw betalen via je openstaande rit.")
-            : reden === 'verlopen'
-              ? t("Betaling verlopen. Start opnieuw via je openstaande rit.")
-              : t("Betaling mislukt. Probeer het opnieuw via je openstaande rit.")
-        );
+      } else if (boeking === 'betaling-mislukt' || boeking === 'betaling-bezig') {
+        if (unpaidRideRef.current) {
+          setTab('book');
+          AsyncStorage.setItem(TAB_KEY, 'book').catch(() => undefined);
+          setError(
+            t('Betaling geannuleerd. Je gegevens blijven staan. Kies eventueel een andere aanbieding en betaal opnieuw.')
+          );
+        } else if (boeking === 'betaling-mislukt') {
+          const reden = String(link.params.reden || 'mislukt');
+          setTab('rides');
+          AsyncStorage.setItem(TAB_KEY, 'rides').catch(() => undefined);
+          setError(
+            reden === 'geannuleerd'
+              ? t("Betaling geannuleerd. Je kunt opnieuw betalen via je openstaande rit.")
+              : reden === 'verlopen'
+                ? t("Betaling verlopen. Start opnieuw via je openstaande rit.")
+                : t("Betaling mislukt. Probeer het opnieuw via je openstaande rit.")
+          );
+        } else {
+          setTab('rides');
+          AsyncStorage.setItem(TAB_KEY, 'rides').catch(() => undefined);
+          setError(null);
+        }
       }
     },
     [persistTrack]
@@ -2018,13 +2164,36 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     );
   }
 
+  function scrollRideMap(above: number) {
+    const node = tripMapWrapRef.current;
+    const scroll = ridesScrollRef.current;
+    if (!node || !scroll) return;
+    node.measureLayout(
+      scroll as unknown as number,
+      (_x, y) => scroll.scrollTo({ y: Math.max(0, y - above), animated: true }),
+      () => {}
+    );
+  }
+
+  function revealTripMap() {
+    setRideMapExpanded(true);
+    const showLiveTracking = driverComing || liveFollowUi || tripStarted;
+    setTimeout(() => {
+      scrollRideMap(showLiveTracking ? 36 : 12);
+      fitTripRoute();
+    }, 280);
+  }
+
+  function collapseTripMap() {
+    setRideMapExpanded(false);
+    setRideMapFree(false);
+    setTimeout(() => scrollRideMap(0), 280);
+  }
+
   function focusAcceptedMap() {
-    if (!driverComing) return;
     setLiveFollowUi(true);
-    const reveal = () => ridesScrollRef.current?.scrollTo({ y: 0, animated: true });
-    requestAnimationFrame(reveal);
-    setTimeout(reveal, 80);
-    setTimeout(reveal, 280);
+    revealTripMap();
+    if (!driverComing) return;
     setTimeout(() => {
       if (activeTaxiLoc) focusTripTaxi();
       else fitTripRoute();
@@ -2130,10 +2299,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       // Direct schatting zodat prijs niet op OSRM hoeft te wachten.
       const fallback = estimateRouteMetrics(pickup, dropoff);
       setRouteMetrics(fallback);
-      setRouteCoords([
-        { latitude: pickup.lat, longitude: pickup.lng },
-        { latitude: dropoff.lat, longitude: dropoff.lng },
-      ]);
+      setRouteCoords([]);
       try {
         const route = await fetchDrivingRoute(pickup, dropoff);
         if (cancelled) return;
@@ -2152,11 +2318,13 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     };
   }, [pickup, dropoff]);
 
+  const quoteRequestSeq = useRef(0);
   const refreshQuote = useCallback(async () => {
     if (!pickup || !dropoff) {
       return;
     }
     const metrics = routeMetrics || estimateRouteMetrics(pickup, dropoff);
+    const seq = ++quoteRequestSeq.current;
     try {
       const data = await fetchQuote({
         ...metrics,
@@ -2167,7 +2335,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         marketplace_radius_km: 50,
         ...baggagePayload,
       });
-      if (dropoffRef.current) setQuote(data);
+      if (seq !== quoteRequestSeq.current || !dropoffRef.current) return;
+      setQuote(data);
     } catch {
       /* houd vorige quote; lokale prijsindicatie blijft zichtbaar */
     }
@@ -2241,6 +2410,14 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       if (quoteTimer.current) clearTimeout(quoteTimer.current);
     };
   }, [pickup, dropoff, passengers, routeMetrics, baggagePayload, pickupAt, refreshQuote]);
+
+  useEffect(() => {
+    if (tab !== 'book' || !pickup || !dropoff) return;
+    const timer = setInterval(() => {
+      void refreshQuote();
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [tab, pickup, dropoff, refreshQuote]);
 
   const guestRidesRef = useRef(guestRides);
   guestRidesRef.current = guestRides;
@@ -2792,7 +2969,10 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       return;
     }
 
-    const bookedOffer = paymentQuote?.offers?.[0] || offer;
+    const bookedOffer =
+      (offer?.id
+        ? paymentQuote?.offers?.find((item) => item.id === offer.id)
+        : null) || offer;
     if (!pickup || !dropoff || !bookedOffer) return;
 
     setBusy(true);
@@ -2800,30 +2980,62 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     setFieldErrors({});
     try {
       const metrics = routeMetrics || (await fetchDrivingRoute(pickup, dropoff));
-      const data = await bookGuest({
-        distance_meters: metrics.distance_meters,
-        duration_seconds: metrics.duration_seconds,
-        passengers: Math.max(1, Math.min(20, parseInt(passengers, 10) || 1)),
-        pickup_address: pickup.address,
-        dropoff_address: dropoff.address,
-        pickup_place_name: pickup.placeName || null,
-        dropoff_place_name: dropoff.placeName || null,
-        pickup_lat: pickup.lat,
-        pickup_lng: pickup.lng,
-        dropoff_lat: dropoff.lat,
-        dropoff_lng: dropoff.lng,
-        pickup_at: formatPickupAtPayload(pickupAt),
-        first_name: firstName.trim(),
-        last_name: lastName.trim(),
-        phone: phone.trim(),
-        email: email.trim(),
-        remarks: remarks.trim() || null,
-        selected_offer_id: bookedOffer.id || null,
-        payment_method: 'booking',
-        return_url: CUSTOMER_PAYMENT_RETURN_URL,
-        marketplace_radius_km: 50,
-        ...baggagePayload,
-      });
+      const pending = unpaidRideRef.current;
+      const offerId = bookedOffer.id || null;
+      let data: Awaited<ReturnType<typeof bookGuest>> | null = null;
+      if (pending?.token) {
+        try {
+          const retry = await payLive(pending.token, CUSTOMER_PAYMENT_RETURN_URL, offerId);
+          const charged = Number(retry.ride?.quoted_price);
+          const expected = Number(bookedOffer.price);
+          const samePrice =
+            Number.isFinite(charged) &&
+            Number.isFinite(expected) &&
+            Math.abs(charged - expected) < 0.02;
+          const offerUnchanged = (pending.offerId || null) === offerId;
+          if (retry.checkout_url && (offerUnchanged || samePrice)) {
+            data = {
+              ride_request_id: Number(retry.ride?.id) || 0,
+              track_token: retry.track_token || pending.token,
+              checkout_url: retry.checkout_url,
+              live: retry.ride,
+              payment_required: true,
+            };
+          }
+        } catch {
+          data = null;
+        }
+      }
+      if (!data) {
+        data = await bookGuest({
+          distance_meters: metrics.distance_meters,
+          duration_seconds: metrics.duration_seconds,
+          passengers: Math.max(1, Math.min(20, parseInt(passengers, 10) || 1)),
+          pickup_address: pickup.address,
+          dropoff_address: dropoff.address,
+          pickup_place_name: pickup.placeName || null,
+          dropoff_place_name: dropoff.placeName || null,
+          pickup_lat: pickup.lat,
+          pickup_lng: pickup.lng,
+          dropoff_lat: dropoff.lat,
+          dropoff_lng: dropoff.lng,
+          pickup_at: formatPickupAtPayload(pickupAt),
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
+          phone: phone.trim(),
+          email: email.trim(),
+          remarks: remarks.trim() || null,
+          selected_offer_id: offerId,
+          payment_method: 'booking',
+          return_url: CUSTOMER_PAYMENT_RETURN_URL,
+          marketplace_radius_km: 50,
+          ...baggagePayload,
+        });
+        if (pending?.token && pending.token !== data.track_token) {
+          const kept = (await loadGuestRides()).filter((ride) => ride.token !== pending.token);
+          await writeGuestRides(kept);
+        }
+      }
 
       setTrackToken(data.track_token);
       await persistTrack(data.track_token);
@@ -2860,11 +3072,29 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       // Open Mollie before MapView/dropoff churn — Android Linking.openURL after
       // those commits often never shows (or flashes and returns).
       const checkout = data.checkout_url || data.live?.checkout_url;
+      unpaidRideRef.current = { token: data.track_token, offerId };
+      let settled = false;
+      let openedCheckout = false;
       if (checkout) {
         try {
           const opened = await openMollieCheckout(checkout);
+          openedCheckout = true;
           if (opened.returnUrl) {
             await applyPaymentReturnUrl(opened.returnUrl);
+          }
+          const link = parseAppDeepLink(opened.returnUrl);
+          const boeking =
+            link && isCustomerPaymentReturn(link) ? String(link.params.boeking || '') : '';
+          if (boeking === 'betaald') {
+            settled = true;
+          } else if (boeking !== 'betaling-mislukt') {
+            try {
+              const fresh = await fetchLive(data.track_token);
+              const phase = fresh.ride?.phase;
+              settled = !!phase && phase !== 'awaiting_payment' && phase !== 'cancelled';
+            } catch {
+              settled = false;
+            }
           }
         } catch {
           setError(
@@ -2875,7 +3105,18 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         setError(t("Betalingslink kon niet worden geopend. Tik op Volgen en probeer opnieuw te betalen."));
       }
 
-      clearBookingDropoff();
+      if (settled) {
+        unpaidRideRef.current = null;
+        clearBookingDropoff();
+        setTab('rides');
+        AsyncStorage.setItem(TAB_KEY, 'rides').catch(() => undefined);
+      } else if (openedCheckout) {
+        setTab('book');
+        AsyncStorage.setItem(TAB_KEY, 'book').catch(() => undefined);
+        setError(
+          t('Betaling geannuleerd. Je gegevens blijven staan. Kies eventueel een andere aanbieding en betaal opnieuw.')
+        );
+      }
     } catch (e) {
       setError(e instanceof ApiError ? e.message : t("Boeken mislukt."));
       Alert.alert(t('Boeken mislukt'), e instanceof ApiError ? e.message : t("Boeken mislukt."));
@@ -3359,6 +3600,68 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     });
   }, []);
 
+  const finishCrumbleRide = useCallback(() => {
+    const ride = pendingCrumbleRideRef.current;
+    // Tweede onFinished-aanroep: pending is al leeg, niets meer doen.
+    if (!ride) return;
+    pendingCrumbleRideRef.current = null;
+    const key = rideArchiveKey(ride);
+    if (key) crumbledRideKeysRef.current.add(key);
+    // Kaart blijft in crumble-modus (hoogte 0) gemount tot de archivering klaar is,
+    // pas dan verdwijnt de crumble-state; geen flits van de volle kaart.
+    const release = () => {
+      setCrumbleRideKey(null);
+      setExpandedRideKey((prev) => (prev === key ? null : prev));
+    };
+    void setRideArchived(ride, true)
+      .then((keys) => {
+        setArchivedKeys(keys);
+        release();
+      })
+      .catch(release);
+  }, []);
+
+  useEffect(() => {
+    if (showArchivedRides || crumbleRideKey || tab !== 'rides') return;
+    const archived = new Set(archivedKeys);
+    let ride: GuestRide | null = null;
+    let delay = Number.POSITIVE_INFINITY;
+    for (const item of guestRides) {
+      const key = rideArchiveKey(item);
+      if (!key || archived.has(key) || crumbledRideKeysRef.current.has(key)) continue;
+      // Andere rit is uitgeklapt: deze kaart rendert niet, dus pas crumblen na inklappen.
+      if (expandedRideKey != null && key !== expandedRideKey) continue;
+      const matched = !!(live && trackToken === item.token);
+      const wait = customerRideCrumbleWaitMs(item, matched ? live : null, cancelledSeenAtRef.current);
+      if (wait == null || wait >= delay) continue;
+      delay = wait;
+      ride = item;
+    }
+    if (!ride || !Number.isFinite(delay)) return;
+    const chosen = ride;
+    const key = rideArchiveKey(chosen);
+    const waitMs = delay <= CRUMBLE_RECHECK_MS ? delay : CRUMBLE_RECHECK_MS;
+    const timer = setTimeout(() => {
+      if (delay > CRUMBLE_RECHECK_MS) {
+        setCrumbleClock((n) => n + 1);
+        return;
+      }
+      pendingCrumbleRideRef.current = chosen;
+      setCrumbleRideKey(key);
+    }, waitMs);
+    return () => clearTimeout(timer);
+  }, [
+    guestRides,
+    live,
+    trackToken,
+    archivedKeys,
+    showArchivedRides,
+    crumbleRideKey,
+    crumbleClock,
+    tab,
+    expandedRideKey,
+  ]);
+
   const routeSummary = useMemo(() => {
     const metrics = routeMetrics;
     if (!metrics) return t("— km · — min");
@@ -3507,7 +3810,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 stepMs={demoActive ? 200 : 100}
               />
             ))}
-        {routeCoords.length > 1 ? (
+        {isRoadRoute(routeCoords) ? (
           <Polyline
             coordinates={routeCoords}
             strokeColor={USE_NEXA_BOOKING_REDESIGN ? routeStroke : colors.primary}
@@ -3606,18 +3909,22 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       }}
       left={
         <Pressable
-          onPress={onBack}
+          onPress={() => {
+            leaveContactEditModes();
+            setTab('home');
+            AsyncStorage.setItem(TAB_KEY, 'home').catch(() => undefined);
+          }}
           hitSlop={10}
           accessibilityRole="button"
-          accessibilityLabel={t("Naar startpagina")}
+          accessibilityLabel={t("Terug")}
           style={[
             styles.bookStickyBack,
             !headerOnDark && colorScheme === 'light' && styles.bookStickyBackLight,
           ]}
         >
           <Ionicons
-            name="home-outline"
-            size={24}
+            name="chevron-back"
+            size={26}
             color={
               headerOnDark
                 ? '#FFFFFF'
@@ -4088,7 +4395,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         <NexaHeroBanner
           greetingName={firstName}
           showChrome={false}
-          onBack={onBack}
           onLogoPress={() => {
             setTab('home');
             AsyncStorage.setItem(TAB_KEY, 'home').catch(() => undefined);
@@ -4310,29 +4616,14 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         }}
       >
         {serviceOffers.length > 0 ? (
-          USE_NEXA_BOOKING_REDESIGN ? (
-            <NexaGlowCard contentStyle={{ padding: 14 }} style={{ marginBottom: 10 }}>
-              <RideOfferPicker
-                offers={serviceOffers}
-                selectedId={offer?.id ?? null}
-                light={colorScheme === 'light'}
-                ink={nexaSurfaceText(colorScheme === 'light')}
-                muted={nexaSurfaceMuted(colorScheme === 'light')}
-                onSelect={setPickedOfferId}
-              />
-            </NexaGlowCard>
-          ) : (
-            <Card>
-              <RideOfferPicker
-                offers={serviceOffers}
-                selectedId={offer?.id ?? null}
-                light={colorScheme === 'light'}
-                ink={colors.text}
-                muted={colors.muted}
-                onSelect={setPickedOfferId}
-              />
-            </Card>
-          )
+          <RideOfferPicker
+            offers={serviceOffers}
+            selectedId={offer?.id ?? null}
+            light={colorScheme === 'light'}
+            ink={USE_NEXA_BOOKING_REDESIGN ? nexaSurfaceText(colorScheme === 'light') : colors.text}
+            muted={USE_NEXA_BOOKING_REDESIGN ? nexaSurfaceMuted(colorScheme === 'light') : colors.muted}
+            onSelect={setPickedOfferId}
+          />
         ) : (
           ridePriceCard
         )}
@@ -4774,7 +5065,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     <NexaHomeScreen
       greetingName={firstName}
       isReturning={guestRides.length > 0 || firstName.trim().length > 0}
-      onBack={onBack}
       onBook={goToBookTab}
       onRides={() => {
         leaveContactEditModes();
@@ -4962,11 +5252,92 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     );
   }
 
+  function renderRideRouteMap(input: {
+    pickupLat: number;
+    pickupLng: number;
+    dropoffLat: number;
+    dropoffLng: number;
+    pickupPlace?: string | null;
+    pickupAddress?: string | null;
+    dropoffPlace?: string | null;
+    dropoffAddress?: string | null;
+  }) {
+    const plat = input.pickupLat;
+    const plng = input.pickupLng;
+    const dlat = input.dropoffLat;
+    const dlng = input.dropoffLng;
+    const hasPickup = Number.isFinite(plat) && Number.isFinite(plng) && !(plat === 0 && plng === 0);
+    const hasDropoff = Number.isFinite(dlat) && Number.isFinite(dlng) && !(dlat === 0 && dlng === 0);
+    if (!hasPickup && !hasDropoff) return null;
+    const lat = hasPickup ? plat : dlat;
+    const lng = hasPickup ? plng : dlng;
+    const latDelta = hasPickup && hasDropoff ? Math.max(0.03, Math.abs(plat - dlat) * 1.8) : 0.05;
+    const lngDelta = hasPickup && hasDropoff ? Math.max(0.03, Math.abs(plng - dlng) * 1.8) : 0.05;
+    return (
+      <View style={[styles.mapWrap, styles.mapWrapRounded, styles.ridePanelRadius, styles.rideDetailMap]}>
+        <MapView
+          style={styles.map}
+          provider={PROVIDER_GOOGLE}
+          {...(colorScheme === 'dark' ? { customMapStyle: DARK_MAP_STYLE } : {})}
+          initialRegion={{
+            latitude: hasPickup && hasDropoff ? (plat + dlat) / 2 : lat,
+            longitude: hasPickup && hasDropoff ? (plng + dlng) / 2 : lng,
+            latitudeDelta: latDelta,
+            longitudeDelta: lngDelta,
+          }}
+          scrollEnabled
+          zoomEnabled
+          pitchEnabled={false}
+          rotateEnabled={false}
+          showsUserLocation={false}
+          showsMyLocationButton={false}
+        >
+          {hasPickup ? (
+            <Marker
+              coordinate={{ latitude: plat, longitude: plng }}
+              anchor={{ x: 0.5, y: 1 }}
+              tracksViewChanges={false}
+            >
+              <MapPlaceCallout
+                label={t('Ophaalpunt')}
+                {...calloutAddress(input.pickupPlace, input.pickupAddress, t('Ophalen'))}
+                tone="blue"
+                icon="person"
+              />
+            </Marker>
+          ) : null}
+          {hasPickup && hasDropoff ? (
+            <DrivingRouteLine
+              from={{ lat: plat, lng: plng }}
+              to={{ lat: dlat, lng: dlng }}
+              strokeColor={routeStroke}
+            />
+          ) : null}
+          {hasDropoff ? (
+            <Marker
+              coordinate={{ latitude: dlat, longitude: dlng }}
+              anchor={{ x: 0.5, y: 1 }}
+              tracksViewChanges={false}
+            >
+              <MapPlaceCallout
+                label={t('Bestemming')}
+                {...calloutAddress(input.dropoffPlace, input.dropoffAddress, t('Bestemming'))}
+                tone="orange"
+                icon="flag"
+              />
+            </Marker>
+          ) : null}
+        </MapView>
+      </View>
+    );
+  }
+
   function renderRideCard(ride: GuestRide) {
     const key = rideArchiveKey(ride);
     const expanded = expandedRideKey === key;
     const isLiveMatch = !!(live && trackToken === ride.token);
     const phase = isLiveMatch ? live!.phase : ride.phase;
+    const liveDetail = expanded && isLiveMatch && phase === 'accepted' && !!live;
     const from = isLiveMatch ? live!.pickup_address || ride.from : ride.from;
     const to = isLiveMatch ? live!.dropoff_address || ride.to : ride.to;
     const fromPlace = (isLiveMatch ? live?.pickup_place_name : null) || ride.from_place;
@@ -4974,6 +5345,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
     const price =
       isLiveMatch && live!.quoted_price != null ? live!.quoted_price : ride.quoted_price;
     const cancelled = phase === 'cancelled';
+    const collapsedPanel = (!expanded || phase === 'searching') && !cancelled;
+    const RideShell = collapsedPanel ? NexaGlowCard : View;
     const completed = phase === 'completed';
     const complaintFiled = !!(
       (isLiveMatch ? live?.complaint?.filed : null) || ride.complaint?.filed
@@ -5015,108 +5388,154 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
       (estimated ? Math.round(estimated.distance_meters / 100) / 10 : null);
     const durationSeconds = storedSeconds ?? estimated?.duration_seconds ?? null;
     const ridePin = phase === 'searching' ? null : pickupPinForRide(ride);
-    // Alle zoekritten (ook “blijven wachten”) gebruiken dezelfde box: geen status_label “Aangeboden”
-    if (phase === 'searching') {
-      const needsDecision = !!(isLiveMatch && live?.needs_unaccepted_decision);
-      const waitingOn = !!(isLiveMatch && live?.waiting_for_taxi);
-      const showCancel = isLiveMatch ? !!live?.can_cancel : true;
-      const passengers =
-        (isLiveMatch ? live?.passengers : ride.passengers) ?? null;
-      const baggageSummary =
-        (isLiveMatch ? live?.baggage?.summary : ride.baggage_summary) || null;
-      const desc = needsDecision
-        ? `Wil je blijven wachten${
-            live?.decision_minutes
-              ? ` (tot ca. ${live.decision_deadline_label || '—'})`
-              : ''
-          } of annuleren?`
-        : waitingOn
-          ? t(
-              "Je rit blijft op de marktplaats tot een taxi accepteert. Duurt het te lang, dan wordt de rit automatisch geannuleerd. Je kunt alsnog zelf annuleren."
-            )
-          : t("Je rit is aangeboden aan aangesloten taxibedrijven in de buurt.");
+    const needsDecision = phase === 'searching' && !!(isLiveMatch && live?.needs_unaccepted_decision);
+    const showSearchCancel =
+      phase === 'searching' && (isLiveMatch ? !!live?.can_cancel : true);
 
+    function renderCollapsedStatusChevron() {
       return (
-        <ArchiveMotion
-          key={key || ride.token}
-          mode={
-            rideArchiveMotion?.key === key ? rideArchiveMotion.mode : 'idle'
-          }
-          accentColor={nexaBookingTheme.color.blueBright}
-          onFinished={
-            rideArchiveMotion?.key === key ? finishRideArchiveMotion : undefined
-          }
+        <Pressable
+          onPress={() => toggleRideExpanded(ride)}
+          hitSlop={12}
+          style={styles.collapsedChevron}
+          accessibilityRole="button"
+          accessibilityLabel={expanded ? t('Inklappen') : t('Uitklappen')}
         >
-        <View style={styles.rideCard}>
-          <View style={styles.rideCardBody}>
-            <PhasePill phase="searching" />
-            <SearchingTaxiTitle />
-            <Text style={styles.searchingDesc}>{desc}</Text>
-            <View style={styles.searchingDivider} />
-            <View style={styles.searchingMetaRow}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.metaCaption}>{t("Datum")}</Text>
-                <Text style={styles.rideCardAmount}>{pickupWhen}</Text>
-              </View>
-              {price != null ? (
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.metaCaption}>{t("Prijs")}</Text>
-                  <Text style={styles.rideCardAmount}>{formatEuroNl(Number(price))}</Text>
-                </View>
-              ) : null}
-            </View>
-            {renderTripDetails({
-              from,
-              to,
-              fromPlace,
-              toPlace,
-              distanceKm,
-              durationSeconds,
-              passengers,
-              baggage: isLiveMatch
-                ? live?.baggage
-                : { summary: baggageSummary },
-            })}
-            {needsDecision ? (
-              <View style={{ marginTop: 14, gap: 8 }}>
-                <PrimaryButton title={t("Blijven wachten")} onPress={onWait} loading={busy} />
-                <GhostButton
-                  title={t("Annuleren")}
-                  onPress={() => requestCancel(ride.token)}
-                  danger
-                />
-              </View>
-            ) : showCancel ? (
-              <Pressable
-                onPress={() => requestCancel(ride.token)}
-                style={styles.cancelRideBtn}
-                accessibilityRole="button"
-                accessibilityLabel={t("Rit annuleren")}
-              >
-                <Text style={styles.cancelRideBtnText}>{t("Rit annuleren")}</Text>
-              </Pressable>
-            ) : null}
+          <Ionicons
+            name={expanded ? 'chevron-up' : 'chevron-down'}
+            size={22}
+            color={colorScheme === 'light' ? '#0B1220' : '#FFFFFF'}
+          />
+        </Pressable>
+      );
+    }
+
+    function renderCollapsedStatusHead() {
+      return (
+        <View style={styles.collapsedHead}>
+          <View style={styles.collapsedArt} pointerEvents="none">
+            <RideStatusScene
+              scene={rideSceneForStatus({
+                driverAssigned:
+                  phase === 'accepted' ||
+                  phase === 'completed' ||
+                  !!(isLiveMatch && (live?.driver?.id || live?.accepted)),
+                driverComing: !!(isLiveMatch && driverComing),
+                tripStarted: !!(isLiveMatch && tripStarted) || phase === 'completed',
+                etaMinutes: isLiveMatch ? live?.eta_minutes : null,
+                etaLabel: isLiveMatch ? live?.eta_label : null,
+                completed: phase === 'completed',
+                accepted: phase === 'accepted',
+              })}
+              light={colorScheme === 'light'}
+            />
           </View>
+          <Text
+            style={[styles.liveTitleEyebrow, { color: nexaBookingTheme.color.orangeHot }]}
+            numberOfLines={1}
+          >
+            {phase === 'accepted' || phase === 'completed'
+              ? t('Je rit is bevestigd')
+              : phase === 'awaiting_payment'
+                ? t('Wacht op betaling')
+                : phase === 'searching'
+                  ? t('Boeking bevestigd')
+                  : headerStatus || phaseLabel(phase)}
+          </Text>
+          <Text
+            style={[
+              styles.liveTitleMain,
+              !((isLiveMatch && tripStarted) || phase === 'completed') &&
+                (phase === 'accepted' || (isLiveMatch && driverComing) || approaching) &&
+                styles.liveTitleStatus,
+              { color: colors.text },
+            ]}
+            numberOfLines={1}
+          >
+            {(isLiveMatch && tripStarted) || phase === 'completed'
+              ? t('Rit onderweg')
+              : phase === 'accepted' || (isLiveMatch && driverComing) || approaching
+                ? t('Chauffeur onderweg')
+                : phase === 'awaiting_payment'
+                  ? t('Wacht op betaling')
+                  : phase === 'searching'
+                    ? t('Zoeken naar een chauffeur')
+                    : headerStatus || phaseLabel(phase)}
+          </Text>
+          {phase === 'searching' ? <SearchingUnderline /> : <View style={styles.liveTitleUnderline} />}
+          {complaintFiled ? (
+            <Text style={[styles.collapsedStopLabel, { color: colors.danger, marginTop: 6 }]}>
+              {t('Klacht ingediend')}
+            </Text>
+          ) : null}
+          {(() => {
+            if (!(isLiveMatch && (driverComing || approaching))) return null;
+            const minutes = Number(live?.eta_minutes);
+            const fromPhrase = String(arrivalEtaText(live) || '').match(/(\d+)/);
+            const n =
+              Number.isFinite(minutes) && minutes > 0
+                ? Math.max(1, Math.round(minutes))
+                : fromPhrase
+                  ? Number(fromPhrase[1])
+                  : null;
+            if (n == null) return null;
+            return (
+              <Text style={styles.collapsedEta}>
+                {t('Aankomst over')}{' '}
+                <Text style={styles.collapsedEtaValue}>{t('± {n} min', { n })}</Text>
+              </Text>
+            );
+          })()}
         </View>
-        </ArchiveMotion>
       );
     }
 
     return (
       <ArchiveMotion
         key={key || ride.token}
-        mode={rideArchiveMotion?.key === key ? rideArchiveMotion.mode : 'idle'}
+        mode={
+          crumbleRideKey === key
+            ? 'crumble-out'
+            : rideArchiveMotion?.key === key
+              ? rideArchiveMotion.mode
+              : 'idle'
+        }
         accentColor={nexaBookingTheme.color.blueBright}
         onFinished={
-          rideArchiveMotion?.key === key ? finishRideArchiveMotion : undefined
+          crumbleRideKey === key
+            ? finishCrumbleRide
+            : rideArchiveMotion?.key === key
+              ? finishRideArchiveMotion
+              : undefined
         }
       >
-      <View
-        style={[
-          styles.rideCard,
-          cancelled && styles.rideCardCancelled,
-          phase === 'accepted' && styles.rideCardAccepted,
-        ]}
+      <View>
+      {liveDetail ? (
+        <View style={[styles.liveHeaderFrame, styles.liveHeaderCardGap]}>
+          <View style={[styles.collapsedCard, styles.collapsedCardHeaderOnly]}>
+            {renderCollapsedStatusChevron()}
+            <Pressable
+              onPress={() => toggleRideExpanded(ride)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              style={styles.collapsedHeadPress}
+            >
+              {renderCollapsedStatusHead()}
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+      <RideShell
+        style={
+          collapsedPanel
+            ? styles.rideCardShell
+            : [
+                styles.rideCard,
+                cancelled && styles.rideCardCancelled,
+                phase === 'accepted' && !liveDetail && styles.rideCardAccepted,
+                liveDetail && styles.rideCardOpen,
+              ]
+        }
       >
         {cancelled ? (
           <View style={styles.rideCardStatusBar}>
@@ -5124,6 +5543,103 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           </View>
         ) : null}
 
+        {!liveDetail && collapsedPanel ? (
+          <View style={styles.collapsedCard}>
+            {renderCollapsedStatusChevron()}
+            <Pressable
+              onPress={() => toggleRideExpanded(ride)}
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              style={styles.collapsedHeadPress}
+            >
+              {renderCollapsedStatusHead()}
+              {expanded && phase === 'searching' ? null : (
+              <View style={styles.collapsedStops}>
+                <View style={styles.collapsedRail}>
+                  <View style={styles.collapsedPickupMark}>
+                    <View style={styles.collapsedPickupDot} />
+                  </View>
+                  <View style={styles.collapsedRailLine} />
+                  <View style={styles.collapsedDestPin}>
+                    <Ionicons name="location" size={20} color="#FF8A00" />
+                    <View
+                      style={[
+                        styles.collapsedDestHole,
+                        { backgroundColor: colorScheme === 'light' ? '#FFFFFF' : '#0A1C38' },
+                      ]}
+                    />
+                  </View>
+                </View>
+                <View style={styles.collapsedRouteTexts}>
+                  <View>
+                    <Text style={styles.collapsedStopLabel}>{t('Ophaaladres')}</Text>
+                    <Text style={styles.collapsedStopValue} numberOfLines={2}>
+                      {fromPlace || from}
+                    </Text>
+                  </View>
+                  <View style={styles.collapsedDestBlock}>
+                    <Text style={styles.collapsedStopLabel}>{t('Bestemming')}</Text>
+                    <Text style={styles.collapsedStopValue} numberOfLines={2}>
+                      {destinationWithCity(toPlace, to)}
+                    </Text>
+                  </View>
+                </View>
+              </View>
+              )}
+              <View style={styles.collapsedMeta}>
+                <View style={styles.collapsedCal}>
+                  <Ionicons name="calendar-outline" size={24} color={colorScheme === 'light' ? '#0F84FF' : '#7EB6FF'} />
+                </View>
+                <View style={styles.collapsedMetaCol}>
+                  <Text style={styles.collapsedMetaLabel}>{t('Datum')}</Text>
+                  <Text style={styles.collapsedMetaValue} numberOfLines={2}>{pickupWhen}</Text>
+                </View>
+                {price != null ? (
+                  <>
+                    <View style={styles.collapsedMetaRule} />
+                    <View style={styles.collapsedMetaPrice}>
+                      <Text style={styles.collapsedMetaLabel}>{t('Bedrag')}</Text>
+                      <Text style={styles.collapsedMetaValue}>{formatEuroNl(Number(price))}</Text>
+                    </View>
+                  </>
+                ) : null}
+              </View>
+            </Pressable>
+            {active && ridePin && !ridePin.started && !revealedPinKeys.includes(ridePin.key) ? (
+              <NexaPickupCodeButton
+                compact
+                onPress={() =>
+                  setRevealedPinKeys((keys) =>
+                    keys.includes(ridePin.key) ? keys : [...keys, ridePin.key]
+                  )
+                }
+              />
+            ) : null}
+            {needsDecision ? (
+              <View style={{ marginTop: 12, gap: 8 }}>
+                <Text style={styles.searchingDesc}>
+                  {`Wil je blijven wachten${
+                    live?.decision_minutes
+                      ? ` (tot ca. ${live.decision_deadline_label || '—'})`
+                      : ''
+                  } of annuleren?`}
+                </Text>
+                <PrimaryButton title={t('Blijven wachten')} onPress={onWait} loading={busy} />
+                <GhostButton
+                  title={t('Annuleren')}
+                  onPress={() => requestCancel(ride.token)}
+                  danger
+                />
+              </View>
+            ) : showSearchCancel && !expanded ? (
+              <GhostButton
+                title={t('Rit annuleren')}
+                onPress={() => requestCancel(ride.token)}
+                danger
+              />
+            ) : null}
+          </View>
+        ) : !liveDetail ? (
         <View style={styles.rideCardBody}>
           {(() => {
             if (!cancelled) return null;
@@ -5254,8 +5770,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                 <Text style={styles.rideCardAmount}>{pickupWhen}</Text>
               </View>
               {price != null ? (
-                <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={styles.metaCaption}>{t("Prijs")}</Text>
+                <View style={{ alignItems: 'flex-start' }}>
+                  <Text style={styles.metaCaption}>{t('Bedrag')}</Text>
                   <Text style={styles.rideCardAmount}>{formatEuroNl(Number(price))}</Text>
                 </View>
               ) : null}
@@ -5265,19 +5781,36 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           ridePin &&
           !ridePin.started &&
           !revealedPinKeys.includes(ridePin.key) ? (
-            <NexaPickupCodeButton
-              onPress={() =>
-                setRevealedPinKeys((keys) =>
-                  keys.includes(ridePin.key) ? keys : [...keys, ridePin.key]
-                )
-              }
-            />
+            <View style={styles.pickupCodeBtnSlot}>
+              <NexaPickupCodeButton
+                onPress={() =>
+                  setRevealedPinKeys((keys) =>
+                    keys.includes(ridePin.key) ? keys : [...keys, ridePin.key]
+                  )
+                }
+              />
+            </View>
           ) : null}
         </View>
+        ) : null}
 
         {expanded ? (
-          <View style={styles.rideCardExpanded}>
-            {renderTripDetails({
+          <View style={[styles.rideCardExpanded, liveDetail && styles.liveExpandedBody]}>
+            {isLiveMatch && phase === 'accepted' && live ? (
+              tripPanel
+            ) : (
+              renderRideRouteMap({
+                pickupLat: Number(isLiveMatch ? live?.pickup_lat ?? ride.pickup_lat : ride.pickup_lat),
+                pickupLng: Number(isLiveMatch ? live?.pickup_lng ?? ride.pickup_lng : ride.pickup_lng),
+                dropoffLat: Number(isLiveMatch ? live?.dropoff_lat ?? ride.dropoff_lat : ride.dropoff_lat),
+                dropoffLng: Number(isLiveMatch ? live?.dropoff_lng ?? ride.dropoff_lng : ride.dropoff_lng),
+                pickupPlace: fromPlace,
+                pickupAddress: from,
+                dropoffPlace: toPlace,
+                dropoffAddress: to,
+              })
+            )}
+            {isLiveMatch && phase === 'accepted' ? null : renderTripDetails({
               from,
               to,
               fromPlace,
@@ -5292,7 +5825,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
 
             {isLiveMatch && live ? (
               <>
-                {live.eta_label || live.eta_minutes != null ? (
+                {phase !== 'accepted' && (live.eta_label || live.eta_minutes != null) ? (
                   <>
                     <Text style={[styles.rowLabel, { marginTop: 10 }]}>
                       {live.customer_event === 'en_route' && !live.trip_started
@@ -5305,23 +5838,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                   </>
                 ) : null}
 
-                {phase === 'accepted' ? (
-                  <NexaAssignedRidePanel
-                    live={live}
-                    driverComing={
-                      live.customer_event === 'en_route' && !live.trip_started
-                    }
-                    tripStarted={
-                      live.trip_started === true || live.status === 'assigned'
-                    }
-                    onPreview={setPhotoPreviewUri}
-                    onCall={callAssignedDriver}
-                    onChat={openRideChat}
-                    chatAttention={chatAttention}
-                    onLiveFollow={() => openRideFollow(ride)}
-                    embedInScreenBackdrop
-                  />
-                ) : live.driver || live.vehicle ? (
+                {phase !== 'accepted' && (live.driver || live.vehicle) ? (
                   <View style={styles.driverCard}>
                     {live.driver?.company_logo_url ? (
                       <Image
@@ -5381,14 +5898,14 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                   </View>
                 ) : null}
 
-                {live.company?.name ? (
+                {phase !== 'accepted' && live.company?.name ? (
                   <>
                     <Text style={[styles.rowLabel, { marginTop: 10 }]}>{t("Centrale")}</Text>
                     <Text style={styles.rowValue}>{live.company.name}</Text>
                   </>
                 ) : null}
 
-                {Array.isArray(live.status_updates) && live.status_updates.length > 0 ? (
+                {phase !== 'accepted' && Array.isArray(live.status_updates) && live.status_updates.length > 0 ? (
                   <View style={styles.statusTimeline}>
                     <Text style={styles.rowLabel}>{t("Statusupdates")}</Text>
                     {statusUpdatesNewestFirst(live.status_updates).map((u, idx) => {
@@ -5506,6 +6023,19 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               </View>
             ) : null}
 
+            {phase === 'searching' &&
+            showSearchCancel &&
+            !needsDecision &&
+            !(isLiveMatch && live?.can_cancel && !live.needs_unaccepted_decision) ? (
+              <View style={{ marginTop: 8 }}>
+                <GhostButton
+                  title={t('Rit annuleren')}
+                  onPress={() => requestCancel(ride.token)}
+                  danger
+                />
+              </View>
+            ) : null}
+
             {canArchive ? (
               <View style={{ marginTop: 12 }}>
                 <GhostButton
@@ -5558,45 +6088,91 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
             ) : null}
           </View>
         )}
+      </RideShell>
       </View>
       </ArchiveMotion>
     );
   }
 
-  const listedActive = rideMapOpen
-    ? activeRides.filter((ride) => ride.token !== trackToken)
-    : activeRides;
+  const listedActive = activeRides;
+
+  /** Eén uitgeklapte rit: de andere kaarten in dezelfde lijst renderen niet (state blijft intact). */
+  const expandedRideInList =
+    expandedRideKey != null &&
+    (showArchivedRides ? archivedPast : [...listedActive, ...visiblePast]).some(
+      (r) => rideArchiveKey(r) === expandedRideKey
+    );
+  const hideOtherRides = (r: GuestRide) =>
+    !expandedRideInList || rideArchiveKey(r) === expandedRideKey;
+  const shownActive = listedActive.filter(hideOtherRides);
+  const shownPast = visiblePast.filter(hideOtherRides);
+  const shownArchived = archivedPast.filter(hideOtherRides);
 
   const openGuestRide = trackToken
     ? guestRides.find((ride) => ride.token === trackToken)
     : undefined;
+  const collapsedMapSlotWidth = mapSlotWidth > 0 ? mapSlotWidth : Math.min(windowWidth, 430) - 24;
+  const collapsedMapArtBasis =
+    mapSlotWidth > 0
+      ? Math.max(1, collapsedMapSlotWidth - COLLAPSED_MAP_LEFT_BLEED)
+      : collapsedMapSlotWidth;
+  const collapsedMapArtHeight = Math.max(1, Math.round(collapsedMapArtBasis / COLLAPSED_MAP_ASPECT));
+  /** 20% shorter: equal grid cropped above and below the route, pins and line stay. */
+  const collapsedMapPeekHeight = Math.max(1, Math.round(collapsedMapArtHeight * 0.8));
   const tripPanel =
     rideMapOpen && live ? (
       <View>
-        <View style={styles.liveTitleRow}>
-          <View style={{ flex: 1, minWidth: 0 }}>
+        <NexaGlowCard style={[styles.rideFactsCard, styles.ridePanelRadius]} contentStyle={styles.rideFactsBar}>
+          <View style={styles.rideFactsStart}>
+            <Text style={[styles.metaCaption, styles.rideFactsStartText, { color: nexaSurfaceMuted(colorScheme === 'light') }]}>{t('Datum')}</Text>
             <Text
-              style={[
-                styles.liveTitleEyebrow,
-                { color: nexaBookingTheme.color.orangeHot },
-              ]}
+              style={[styles.rideFactsDate, styles.rideFactsStartText, { color: nexaSurfaceText(colorScheme === 'light') }]}
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.65}
             >
-              {t('Je rit is bevestigd')}
+              {quietPickupWhen(formatPickupWhen(livePickupAt(live))) || '—'}
             </Text>
-            <Text
-              style={[
-                styles.liveTitleMain,
-                { color: nexaSurfaceText(colorScheme === 'light') },
-              ]}
-              numberOfLines={1}
-            >
-              {tripStarted ? t('Rit onderweg') : t('Chauffeur onderweg')}
-            </Text>
-            <View style={styles.liveTitleUnderline} />
           </View>
-        </View>
-        {driverComing || liveFollowUi || tripStarted ? (
+          <View style={styles.rideFactsCenter}>
+            <Text style={[styles.metaCaption, styles.rideFactsCenterText, { color: nexaSurfaceMuted(colorScheme === 'light') }]}>{t('Bedrag')}</Text>
+            <Text style={[styles.rideCardAmount, styles.rideFactsCenterText, { color: nexaSurfaceText(colorScheme === 'light') }]}>
+              {live.quoted_price != null ? formatEuroNl(Number(live.quoted_price)) : '—'}
+            </Text>
+          </View>
+          <View style={styles.rideFactsEnd}>
+            {live.company?.name ? (
+              <>
+                <Text style={[styles.metaCaption, styles.rideFactsEndText, { color: nexaSurfaceMuted(colorScheme === 'light') }]}>{t('Centrale')}</Text>
+                <Text
+                  style={[styles.rideCardAmount, styles.rideFactsEndText, { color: nexaSurfaceText(colorScheme === 'light') }]}
+                  numberOfLines={2}
+                >
+                  {live.company.name}
+                </Text>
+              </>
+            ) : null}
+          </View>
+        </NexaGlowCard>
+        {(() => {
+          const livePin = pickupPinForRide({
+            token: trackToken || '',
+            pickup_confirmation: live.pickup_confirmation,
+          } as GuestRide);
+          if (!livePin || livePin.started || revealedPinKeys.includes(livePin.key)) return null;
+          return (
+            <View style={styles.pickupCodeBtnSlot}>
+              <NexaPickupCodeButton
+                onPress={() =>
+                  setRevealedPinKeys((keys) =>
+                    keys.includes(livePin.key) ? keys : [...keys, livePin.key]
+                  )
+                }
+              />
+            </View>
+          );
+        })()}
+        {rideMapExpanded && (driverComing || liveFollowUi || tripStarted) ? (
           <View style={styles.liveTrackingAboveMap}>
             <View style={styles.liveTrackingPillHd}>
               <Ionicons
@@ -5618,16 +6194,26 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
           </View>
         ) : null}
         <View
+          ref={tripMapWrapRef}
+          onLayout={(e) => {
+            const w = Math.round(e.nativeEvent.layout.width);
+            if (w > 0) setMapSlotWidth((prev) => (prev === w ? prev : w));
+          }}
           style={[
             styles.mapWrap,
             USE_NEXA_BOOKING_REDESIGN && styles.mapWrapRounded,
-            { height: tripMapHeight },
+            styles.ridePanelRadius,
+            rideMapExpanded
+              ? { height: tripMapHeight }
+              : [styles.mapPeek, styles.mapPeekFrame, { height: collapsedMapPeekHeight }],
           ]}
         >
+          {rideMapExpanded ? (
           <MapView
             ref={tripMapRef}
             style={styles.map}
             provider={PROVIDER_GOOGLE}
+            pointerEvents={rideMapFree ? 'auto' : 'none'}
             {...(colorScheme === 'dark' ? { customMapStyle: DARK_MAP_STYLE } : {})}
             initialRegion={{
               latitude: (activeTaxiLoc?.lat ?? Number(live.pickup_lat)) || 52.22,
@@ -5637,8 +6223,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
             }}
             showsUserLocation
             showsMyLocationButton={false}
-            scrollEnabled
-            zoomEnabled
+            scrollEnabled={rideMapFree}
+            zoomEnabled={rideMapFree}
             pitchEnabled={false}
             rotateEnabled={false}
             moveOnMarkerPress={false}
@@ -5713,7 +6299,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
                     />
                   )
               : null}
-            {tripRoute.length > 1 ? (
+            {isRoadRoute(tripRoute) ? (
               <Polyline
                 coordinates={tripRoute}
                 strokeColor={routeStroke}
@@ -5723,7 +6309,61 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               />
             ) : null}
           </MapView>
-          {/* Geen ETA-chip op de kaart — aankomst staat al bij chauffeurgegevens. */}
+          ) : (
+            <View style={styles.mapPeekStage} pointerEvents="box-none">
+              <Image
+                source={collapsedMapPreview}
+                style={[
+                  styles.mapPeekArt,
+                  {
+                    top: (collapsedMapPeekHeight - collapsedMapArtHeight) / 2,
+                    width: collapsedMapSlotWidth,
+                    height: collapsedMapArtHeight,
+                  },
+                ]}
+                resizeMode="stretch"
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+              />
+              <Pressable
+                style={[
+                  styles.mapPeekBar,
+                  colorScheme !== 'light' && styles.mapChipDark,
+                ]}
+                onPress={revealTripMap}
+                accessibilityRole="button"
+                accessibilityLabel={t('Toon kaart')}
+              >
+                <Ionicons name="map" size={16} color="#FFFFFF" />
+                <Text style={styles.mapPeekText}>{t('Toon kaart')}</Text>
+                <Ionicons name="chevron-down" size={18} color="#FFFFFF" />
+              </Pressable>
+            </View>
+          )}
+          {rideMapExpanded ? (
+            <>
+            <Pressable
+              style={[styles.mapFreeBtn, rideMapFree && styles.mapFreeBtnOn]}
+              onPress={() => setRideMapFree((on) => !on)}
+              accessibilityRole="button"
+              accessibilityLabel={rideMapFree ? t('Kaart vast') : t('Vrij navigeren')}
+            >
+              <Ionicons name={rideMapFree ? 'lock-open' : 'lock-closed'} size={14} color="#FFFFFF" />
+              <Text style={styles.mapFreeText}>{rideMapFree ? t('Kaart vast') : t('Vrij navigeren')}</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.mapCollapseBtn, colorScheme !== 'light' && styles.mapChipDark]}
+              onPress={collapseTripMap}
+              accessibilityRole="button"
+              accessibilityLabel={t('Kaart inklappen')}
+            >
+              <Ionicons name="chevron-up" size={16} color="#FFFFFF" />
+              <Text style={styles.mapFreeText}>{t('Kaart inklappen')}</Text>
+            </Pressable>
+            </>
+          ) : null}
+          {rideMapExpanded ? (
+          <>
           <View style={styles.zoomControls} pointerEvents="box-none">
             <Pressable
               onPress={() => zoomTripMap(1)}
@@ -5758,6 +6398,8 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               <Ionicons name="locate" size={18} color={colors.text} />
             </Pressable>
           </View>
+          </>
+          ) : null}
         </View>
         <View
           onLayout={(e) => {
@@ -5787,64 +6429,6 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               embedInScreenBackdrop
             />
           )}
-          {(() => {
-            const livePin = pickupPinForRide({
-              token: trackToken || '',
-              pickup_confirmation: live.pickup_confirmation,
-            } as GuestRide);
-            if (!livePin || livePin.started || revealedPinKeys.includes(livePin.key)) {
-              return null;
-            }
-            return (
-              <NexaPickupCodeButton
-                onPress={() =>
-                  setRevealedPinKeys((keys) =>
-                    keys.includes(livePin.key) ? keys : [...keys, livePin.key]
-                  )
-                }
-              />
-            );
-          })()}
-          {live.quoted_price != null ? (
-            <View style={styles.rideCardFoot}>
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  style={[
-                    styles.metaCaption,
-                    { color: nexaSurfaceMuted(colorScheme === 'light') },
-                  ]}
-                >
-                  {t("Datum")}
-                </Text>
-                <Text
-                  style={[
-                    styles.rideCardAmount,
-                    { color: nexaSurfaceText(colorScheme === 'light') },
-                  ]}
-                >
-                  {formatPickupWhen(livePickupAt(live)) || '—'}
-                </Text>
-              </View>
-              <View style={{ alignItems: 'flex-end' }}>
-                <Text
-                  style={[
-                    styles.metaCaption,
-                    { color: nexaSurfaceMuted(colorScheme === 'light') },
-                  ]}
-                >
-                  {t("Prijs")}
-                </Text>
-                <Text
-                  style={[
-                    styles.rideCardAmount,
-                    { color: nexaSurfaceText(colorScheme === 'light') },
-                  ]}
-                >
-                  {formatEuroNl(Number(live.quoted_price))}
-                </Text>
-              </View>
-            </View>
-          ) : null}
         </View>
         </View>
       </View>
@@ -5885,7 +6469,7 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
               </Text>
             </Card>
           ) : (
-            archivedPast.map(renderRideCard)
+            shownArchived.map(renderRideCard)
           )}
         </>
       ) : !rideMapOpen &&
@@ -5898,22 +6482,16 @@ export function CustomerHomeScreen({ onBack }: { onBack: () => void }) {
         </Card>
       ) : (
         <>
-          {tripPanel}
-          {listedActive.length > 0 ? (
-            <>
-              <Text style={styles.ridesSection}>{t("Openstaand")}</Text>
-              {listedActive.map(renderRideCard)}
-            </>
-          ) : null}
-          {visiblePast.length > 0 ? (
+          {shownActive.length > 0 ? shownActive.map(renderRideCard) : null}
+          {shownPast.length > 0 ? (
             <>
               <Text style={styles.ridesSection}>
-                {listedActive.length || rideMapOpen ? t("Eerdere ritten") : t("Alle ritten")}
+                {shownActive.length || rideMapOpen ? t("Eerdere ritten") : t("Alle ritten")}
               </Text>
-              {visiblePast.map(renderRideCard)}
+              {shownPast.map(renderRideCard)}
             </>
           ) : null}
-          {archivedPast.length > 0 ? (
+          {archivedPast.length > 0 && !expandedRideInList ? (
             <Pressable
               style={styles.archiveLink}
               onPress={() => setShowArchivedRides(true)}
@@ -6833,90 +7411,69 @@ function ActiveRideBanner({
   );
 }
 
-const SEARCHING_MESSAGES = [
-  'We zoeken een taxi',
-  'Wacht op bevestiging',
-] as const;
-
 /** AI-zoekknop: blauw → turkoois → groen → terug */
 const AI_SEARCH_COLORS = ['#2563EB', '#06B6D4', '#14B8A6', '#22C55E', '#14B8A6', '#06B6D4', '#2563EB'] as const;
 
-function StatusDot({ color }: { color: string }) {
-  return (
-    <View
-      style={{
-        width: 8,
-        height: 8,
-        borderRadius: 999,
-        backgroundColor: color,
-        marginRight: 8,
-      }}
-      accessibilityElementsHidden
-    />
-  );
-}
+const SEARCH_LINE_COLORS = ['#FF7A00', '#FFB133', '#FF5C1A', '#FFD27A', '#FF7A00'] as const;
 
-function SearchingTaxiTitle() {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const [messageIndex, setMessageIndex] = useState(0);
-  const [typed, setTyped] = useState('');
-  const [dots, setDots] = useState(0);
-  const [holding, setHolding] = useState(false);
+/** Oranje lijn die overloopt zolang er naar een chauffeur gezocht wordt. */
+function SearchingUnderline() {
+  const shift = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    const full = SEARCHING_MESSAGES[messageIndex];
-    setTyped('');
-    setDots(0);
-    setHolding(false);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(shift, {
+          toValue: 1,
+          duration: 1400,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(shift, {
+          toValue: 0,
+          duration: 1400,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [shift]);
 
-    let i = 0;
-    let holdTimer: ReturnType<typeof setTimeout> | null = null;
-    let dotsTimer: ReturnType<typeof setInterval> | null = null;
-    const typeTimer = setInterval(() => {
-      i += 1;
-      setTyped(full.slice(0, i));
-      if (i >= full.length) {
-        clearInterval(typeTimer);
-        setHolding(true);
-        setDots(1);
-        dotsTimer = setInterval(() => {
-          setDots((n) => (n >= 3 ? 1 : n + 1));
-        }, 420);
-        holdTimer = setTimeout(() => {
-          if (dotsTimer) clearInterval(dotsTimer);
-          setHolding(false);
-          setDots(0);
-          setMessageIndex((n) => (n + 1) % SEARCHING_MESSAGES.length);
-        }, 3000);
-      }
-    }, 38);
-
-    return () => {
-      clearInterval(typeTimer);
-      if (dotsTimer) clearInterval(dotsTimer);
-      if (holdTimer) clearTimeout(holdTimer);
-    };
-  }, [messageIndex]);
+  const translateX = shift.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-78, 0],
+  });
 
   return (
-    <View style={styles.searchingTitleRow}>
-      <StatusDot color={colors.amber} />
-      <Text
-        style={styles.searchingTitle}
-        accessibilityLabel={`${SEARCHING_MESSAGES[0]}. ${SEARCHING_MESSAGES[1]}.`}
-      >
-        {typed}
-        {holding ? (
-          <Text style={styles.searchingDots}>
-            {'.'.repeat(dots)}
-            {'\u00A0'.repeat(Math.max(0, 3 - dots))}
-          </Text>
-        ) : null}
-      </Text>
+    <View style={searchLineStyles.track}>
+      <Animated.View style={{ width: 156, height: 4, transform: [{ translateX }] }}>
+        <LinearGradient
+          colors={SEARCH_LINE_COLORS}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={searchLineStyles.fill}
+        />
+      </Animated.View>
     </View>
   );
 }
+
+const searchLineStyles = StyleSheet.create({
+  track: {
+    marginTop: 8,
+    width: 78,
+    height: 4,
+    borderRadius: 3,
+    overflow: 'hidden',
+    backgroundColor: '#FF7A00',
+  },
+  fill: {
+    width: 156,
+    height: 4,
+  },
+});
 
 function PhasePill({ phase }: { phase?: string }) {
   const { colors } = useTheme();
@@ -7143,6 +7700,13 @@ function makeStyles(colors: ColorPalette) {
       marginTop: 8,
       marginBottom: 8,
     },
+    ridesSectionHero: {
+      fontSize: 16,
+      fontWeight: '700',
+      textAlign: 'center',
+      marginTop: 6,
+      marginBottom: 12,
+    },
     archiveSectionRow: {
       flexDirection: 'row',
       flexWrap: 'wrap',
@@ -7174,6 +7738,322 @@ function makeStyles(colors: ColorPalette) {
       backgroundColor: colors.card,
       marginBottom: 12,
       overflow: 'hidden',
+    },
+    rideCardShell: {
+      marginBottom: 12,
+    },
+    collapsedCard: {
+      paddingHorizontal: 14,
+      paddingTop: 14,
+      paddingBottom: 4,
+      minHeight: 112,
+      overflow: 'hidden',
+    },
+    collapsedHead: {
+      position: 'relative',
+    },
+    collapsedHeadPress: {
+      zIndex: 1,
+      paddingRight: 28,
+    },
+    collapsedCardHeaderOnly: {
+      paddingBottom: 0,
+      minHeight: 0,
+    },
+    liveHeaderFrame: {
+      borderWidth: 1.5,
+      borderColor: 'transparent',
+      backgroundColor: 'transparent',
+    },
+    liveHeaderCardGap: {
+      marginBottom: 6,
+    },
+    ridePanelRadius: {
+      borderRadius: 16,
+    },
+    collapsedArt: {
+      position: 'absolute',
+      right: -14,
+      bottom: 0,
+      left: 0,
+      height: 68,
+    },
+    collapsedChevron: {
+      position: 'absolute',
+      top: 10,
+      right: 10,
+      zIndex: 3,
+      width: 32,
+      height: 32,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    collapsedPillRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      paddingRight: 132,
+      marginBottom: 10,
+    },
+    collapsedLiveDot: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      backgroundColor: '#22C55E',
+      shadowColor: '#22C55E',
+      shadowOpacity: 0.8,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 0 },
+    },
+    collapsedTitle: {
+      color: colors.text,
+      fontSize: 26,
+      fontWeight: '800',
+      letterSpacing: -0.3,
+      paddingRight: 120,
+      lineHeight: 30,
+    },
+    collapsedEta: {
+      marginTop: 8,
+      color: colors.muted,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    collapsedEtaValue: {
+      color: '#FF8A00',
+      fontWeight: '800',
+    },
+    collapsedStops: {
+      marginTop: 14,
+      paddingTop: 12,
+      paddingBottom: 12,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderColor: colors.border,
+      flexDirection: 'row',
+      alignItems: 'stretch',
+      gap: 10,
+    },
+    collapsedRail: {
+      width: 22,
+      alignItems: 'center',
+    },
+    collapsedPickupMark: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+      borderWidth: 2,
+      borderColor: '#3B82F6',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    collapsedPickupDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      backgroundColor: '#3B82F6',
+    },
+    collapsedRailLine: {
+      width: 1,
+      flex: 1,
+      minHeight: 18,
+      marginVertical: 3,
+      backgroundColor: colors.border,
+    },
+    collapsedDestPin: {
+      width: 20,
+      height: 20,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    collapsedDestHole: {
+      position: 'absolute',
+      top: 4,
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+    },
+    collapsedRouteTexts: {
+      flex: 1,
+      minWidth: 0,
+      justifyContent: 'space-between',
+      gap: 12,
+    },
+    collapsedDestBlock: {
+      marginTop: 2,
+    },
+    collapsedStopLabel: {
+      color: colors.muted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    collapsedStopValue: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '700',
+      marginTop: 1,
+    },
+    collapsedMeta: {
+      marginTop: 12,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    collapsedCal: {
+      width: 28,
+      height: 28,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    collapsedMetaCol: {
+      flex: 1,
+      minWidth: 0,
+    },
+    collapsedMetaPrice: {
+      alignItems: 'flex-start',
+    },
+    collapsedMetaRule: {
+      width: StyleSheet.hairlineWidth,
+      alignSelf: 'stretch',
+      backgroundColor: colors.border,
+      marginVertical: 2,
+    },
+    collapsedMetaLabel: {
+      color: colors.muted,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    collapsedMetaValue: {
+      color: colors.text,
+      fontSize: 15,
+      fontWeight: '800',
+      marginTop: 1,
+    },
+    rideCardOpen: {
+      backgroundColor: 'transparent',
+      borderWidth: 0,
+      overflow: 'visible',
+    },
+    rideFactsCard: {
+      marginTop: 8,
+    },
+    rideFactsBar: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+    },
+    rideFactsStart: {
+      flex: 1,
+      minWidth: 0,
+      alignItems: 'flex-start',
+      paddingRight: 8,
+    },
+    rideFactsCenter: {
+      flexGrow: 0,
+      flexShrink: 0,
+      alignItems: 'center',
+      maxWidth: '46%',
+    },
+    rideFactsEnd: {
+      flex: 1,
+      minWidth: 0,
+      alignItems: 'flex-end',
+      paddingLeft: 8,
+    },
+    rideFactsStartText: {
+      width: '100%',
+      textAlign: 'left',
+    },
+    rideFactsCenterText: {
+      textAlign: 'center',
+    },
+    rideFactsEndText: {
+      width: '100%',
+      textAlign: 'right',
+    },
+    mapPeek: {
+      marginTop: 16,
+      marginBottom: 12,
+      backgroundColor: '#011C42',
+    },
+    mapPeekFrame: {
+      marginLeft: -COLLAPSED_MAP_LEFT_BLEED,
+      borderWidth: 1,
+      borderColor: '#2F6BFF',
+      borderRadius: 16,
+      overflow: 'hidden',
+    },
+    mapPeekStage: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      overflow: 'hidden',
+      alignItems: 'center',
+    },
+    mapPeekArt: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+    },
+    mapPeekBar: {
+      position: 'absolute',
+      alignSelf: 'center',
+      bottom: 8,
+      zIndex: 4,
+      elevation: 6,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingVertical: 4,
+      paddingHorizontal: 18,
+      borderRadius: 12,
+      backgroundColor: 'rgba(6, 19, 41, 0.82)',
+    },
+    mapPeekText: {
+      color: '#FFFFFF',
+      fontSize: 14,
+      fontWeight: '800',
+    },
+    mapChipDark: {
+      backgroundColor: 'rgba(10, 24, 48, 0.94)',
+      borderWidth: 1,
+      borderColor: 'rgba(255,255,255,0.72)',
+    },
+    mapFreeBtn: {
+      position: 'absolute',
+      top: 10,
+      left: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: 12,
+      backgroundColor: 'rgba(6, 19, 41, 0.82)',
+    },
+    mapFreeBtnOn: {
+      backgroundColor: 'rgba(8, 125, 255, 0.92)',
+    },
+    mapFreeText: {
+      color: '#FFFFFF',
+      fontSize: 12,
+      fontWeight: '800',
+    },
+    mapCollapseBtn: {
+      position: 'absolute',
+      left: 10,
+      bottom: 10,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: 12,
+      backgroundColor: 'rgba(6, 19, 41, 0.82)',
     },
     rideCardCancelled: {
       borderColor: 'rgba(248,113,113,0.45)',
@@ -7228,6 +8108,14 @@ function makeStyles(colors: ColorPalette) {
       paddingHorizontal: 14,
       paddingTop: 12,
       paddingBottom: 12,
+    },
+    pickupCodeBtnSlot: {
+      marginTop: 18,
+    },
+    rideDetailMap: {
+      height: 280,
+      marginBottom: 14,
+      marginHorizontal: -14,
     },
     rideCardTop: {
       flexDirection: 'row',
@@ -7458,6 +8346,11 @@ function makeStyles(colors: ColorPalette) {
       paddingTop: 12,
       paddingBottom: 14,
     },
+    liveExpandedBody: {
+      paddingHorizontal: 0,
+      paddingTop: 0,
+      borderTopWidth: 0,
+    },
     rideArchiveBtnWrap: {
       paddingHorizontal: 14,
       paddingBottom: 14,
@@ -7511,13 +8404,16 @@ function makeStyles(colors: ColorPalette) {
       backgroundColor: colors.card,
       overflow: 'hidden',
     },
-    liveTitleRow: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      justifyContent: 'space-between',
-      gap: 12,
-      marginBottom: 14,
-      paddingHorizontal: 2,
+    rideFactsWhen: {
+      fontSize: 13,
+      fontWeight: '500',
+      lineHeight: 18,
+    },
+    rideFactsDate: {
+      width: '100%',
+      fontSize: 12,
+      fontWeight: '700',
+      lineHeight: 16,
     },
     liveTitleEyebrow: {
       fontSize: 13,
@@ -7525,21 +8421,26 @@ function makeStyles(colors: ColorPalette) {
       marginBottom: 4,
     },
     liveTitleMain: {
-      fontSize: 26,
+      fontSize: 22,
       fontWeight: '800',
       letterSpacing: -0.3,
+    },
+    liveTitleStatus: {
+      fontSize: 19,
+      lineHeight: 23,
     },
     liveTitleUnderline: {
       marginTop: 8,
       width: 78,
       height: 4,
       borderRadius: 3,
+      overflow: 'hidden',
       backgroundColor: nexaBookingTheme.color.orangeHot,
     },
     liveTrackingAboveMap: {
       alignSelf: 'flex-end',
-      marginTop: -6,
-      marginBottom: 8,
+      marginTop: 12,
+      marginBottom: 10,
     },
     liveTrackingPillHd: {
       flexDirection: 'row',

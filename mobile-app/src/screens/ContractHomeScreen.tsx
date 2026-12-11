@@ -45,7 +45,7 @@ import {
 } from '../api/contract';
 import { buildActiveNavigation, buildSimulatorStops } from '../api/contractNavigation';
 import { advanceAlong, lineStartingNear, pathAlongDisplayedLines, stopLabel } from '../contract/rideSimulator';
-import { DARK_MAP_STYLE, bearingDegrees, fetchDrivingRoute, type LatLng } from '../geo/route';
+import { DARK_MAP_STYLE, bearingDegrees, fetchDrivingRoute, isRoadRoute, type LatLng } from '../geo/route';
 import { apiErrorMessage, apiErrorStatus } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { playRideAlertTone } from '../audio/rideAlert';
@@ -249,15 +249,14 @@ function resetContractTabToTrips() {
   AsyncStorage.removeItem('nexa.contract.tab').catch(() => undefined);
 }
 
-type TripStatusFilter = 'all' | 'open' | 'expired';
+type TripStatusFilter = 'open' | 'expired';
 const TRIP_STATUS_OPTIONS: { key: TripStatusFilter; label: string }[] = [
-  { key: 'all', label: t("Alles") },
   { key: 'open', label: t("Openstaand") },
   { key: 'expired', label: t("Verlopen") },
 ];
 
 function isTripStatusFilter(value: string | null): value is TripStatusFilter {
-  return value === 'all' || value === 'open' || value === 'expired';
+  return value === 'open' || value === 'expired';
 }
 
 function itemLegs(item: ContractDayItem): ContractLeg[] {
@@ -695,7 +694,6 @@ function legMatchesStatusFilter(
   item: ContractDayItem,
   filter: TripStatusFilter
 ): boolean {
-  if (filter === 'all') return true;
   const key = legStatusKey(leg, item);
   const arrived = key === 'completed' || Boolean(leg.destination_reached);
   const expired = legIsExpired(leg, item);
@@ -776,7 +774,7 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
   const { session, contractToken, logout } = useAuth();
   const [tab, setTab] = useState<ContractTabKey>(() => lastContractTab);
   const [planningView, setPlanningView] = useState<'day' | 'week'>('day');
-  const [tripStatusFilter, setTripStatusFilter] = useState<TripStatusFilter>('all');
+  const [tripStatusFilter, setTripStatusFilter] = useState<TripStatusFilter>('open');
   const [tripsSeenKeys, setTripsSeenKeys] = useState<string[]>([]);
   const [name, setName] = useState(session?.user?.name || '');
   const [email, setEmail] = useState(session?.user?.email || '');
@@ -1033,7 +1031,13 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
           AsyncStorage.getItem(CONTRACT_TRIPS_SEEN_KEY),
         ]);
         if (cancelled) return;
-        if (isTripStatusFilter(savedFilter)) setTripStatusFilter(savedFilter);
+        // Oude tab Alles bestaat niet meer: altijd Openstaand.
+        if (savedFilter === 'all') {
+          setTripStatusFilter('open');
+          AsyncStorage.setItem(CONTRACT_TRIP_STATUS_KEY, 'open').catch(() => undefined);
+        } else if (isTripStatusFilter(savedFilter)) {
+          setTripStatusFilter(savedFilter);
+        }
         if (savedSeen) {
           try {
             const parsed = JSON.parse(savedSeen) as unknown;
@@ -2657,9 +2661,7 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
               ? t("Geen ritten vandaag.")
               : tripStatusFilter === 'expired'
                 ? t("Geen verlopen ritten.")
-                : tripStatusFilter === 'open'
-                  ? t("Geen openstaande ritten.")
-                  : t("Geen ritten vandaag.")}
+                : t("Geen openstaande ritten.")}
           </Text>
           <Text style={styles.emptyHint}>
             {todayItems.length === 0
@@ -2924,10 +2926,8 @@ export function ContractHomeScreen({ embedded = false }: { embedded?: boolean } 
           ) : null
         )}
         {childRides.map((ride) => {
-          const line =
-            childRouteLines[ride.passengerId] ||
-            (ride.pickup && ride.dropoff ? [ride.pickup, ride.dropoff] : []);
-          if (line.length < 2) return null;
+          const line = childRouteLines[ride.passengerId] || [];
+          if (!isRoadRoute(line)) return null;
           return (
             <Polyline
               key={`route-${ride.passengerId}`}

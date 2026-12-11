@@ -41,6 +41,9 @@ class DriverDispatchController extends Controller
 
         $companyId = (int) $request->attributes->get('taxi_company_id');
 
+        // Vóór sync: een veilingstap verlengt hetzelfde aanbod, zonder nieuwe push.
+        $dispatch->keepOpenAuctionOffersVisible($conn, (int) $user->id);
+
         $maintainKey = 'taxi_inbox_maintain:'.$companyId.':'.$user->id;
         if (Cache::add($maintainKey, 1, 12)) {
             $dispatch->expireStaleOffers($conn);
